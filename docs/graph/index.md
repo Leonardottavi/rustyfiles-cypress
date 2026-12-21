@@ -12,8 +12,8 @@ Template: knowledge-graph/index.md
 Lives at: docs/graph/index.md
 Used: as Tier 1 — the hand-written map; the fallback the kernel's FIRST
 MOVE names when the routed plan fails or looks wrong.
-Fill the tables from the project's actual nodes. Keep it in sync as
-nodes are added; the linter treats anything listed here as reachable.
+Keep it in sync as nodes are added; the linter treats anything listed
+here as reachable.
 -->
 
 # The map: open when the route fails or looks wrong
@@ -48,20 +48,30 @@ where node ownership and this table outrank it.
 
 ## Start here by task shape
 
-<!-- One row per common task phrasing → the entry node it should hit. -->
-
 | Your task | Entry node(s) |
 |---|---|
-| "What is this? Where does X live?" | `{{root}}` |
-| "Who should do this?" | `{{root}}.roster` or the relevant agent |
-| Editing {{subsystem}} | `subsystem.{{name}}` |
-| Working against {{framework or library}} | `expertise.{{slug}}` |
-| Adding/changing data or schema | `data.{{model}}` |
-| Anything about auth / tokens / permissions | `crosscut.{{auth}}` |
-| Anything about secrets / credentials | `crosscut.{{secrets}}` |
-| "How do I test this?" | `crosscut.{{testing}}` |
-| Bring the stack up / deploy | `platform.{{deploy}}` |
-| "Where does this config come from?" | `platform.{{config}}` |
+| "What is this? Where does X live?" | `root` |
+| "Who should do this?" | `method.delegation`, then the agent it names |
+| Preparing a pull request for upstream | `root`, then `AGENTS.md` at the repository root |
+| Windows, views, Settings pages, themes, translation of the interface | `subsystem.app-ui` · `expertise.gpui` |
+| What an action does: file operations, search, DirectLook, updates, add-ons | `subsystem.app-features` |
+| A Win32, COM or shell call; the Dock, tray, desktop or start-up code | `subsystem.windows-integration` · `expertise.windows-rs` · `expertise.windows-platform` |
+| The Open/Save dialog DLL, shell guard, administrator helper, launchers | `subsystem.process-boundaries` · `crosscut.trust-boundaries` |
+| Settings and other saved files | `subsystem.core-data` · `expertise.local-state-files` |
+| Archives | `subsystem.core-data` · `expertise.zip` · `expertise.sevenz-rust2` |
+| Ferry, sending files between devices | `subsystem.core-data` · `expertise.quinn` · `expertise.rustls` · `expertise.mdns-sd` |
+| SFTP | `subsystem.windows-integration` · `expertise.russh` |
+| Video, audio, thumbnails of video, fuzz targets | `subsystem.media` · `expertise.filmcraft` |
+| Picture decoding | `expertise.image` |
+| The Mac app or its bridge | `subsystem.cross-platform` · `expertise.swift` · `expertise.uniffi` |
+| Linux | `subsystem.cross-platform` |
+| Anything that copies, moves, deletes or extracts the user's files | `crosscut.data-integrity` · `domain.file-management` |
+| Becoming the default file manager or the Windows shell | `domain.shell-integration` |
+| Permissions, untrusted input, downloads, signatures, secrets | `crosscut.trust-boundaries` |
+| An HTTP request or a new host | `subsystem.app-features` · `expertise.ureq` |
+| "How do I build or test this?" | `subsystem.build-release` · `expertise.rust` |
+| Release, CI, signing, packaging, dependencies | `subsystem.build-release` · `expertise.github-actions` · `expertise.velopack` |
+| "Where does this setting come from?" | `subsystem.core-data` |
 
 ## Method — how we work (machinery nodes, pre-filled; keep as installed)
 
@@ -118,29 +128,68 @@ plant's own, and list it here like any other node.
 
 ## The node table
 
-<!-- Group by tier/kind. Keep ~tokens honest; they sum to the budget. -->
+Token costs are each node's own `est_tokens`; `graph-lint.py --plan` sums them.
 
-### Roots
+### Root
 
-| Node | Owns | ~tokens |
-|---|---|---|
-| `{{root}}` | project purpose, map, topology | {{n}} |
-
-### Stacks / Expertise / Platform / Data / Cross-cutting / Domain
-
-| Node | Owns | ~tokens |
-|---|---|---|
-| `stack.{{lang}}` | conventions, versions, build | {{n}} |
-| `expertise.{{lib}}` | applicability, composition | {{n}} |
-| `platform.{{x}}` | … | {{n}} |
-| `data.{{model}}` | entities, migration story | {{n}} |
-| `crosscut.{{concern}}` | … | {{n}} |
+| Node | Owns |
+|---|---|
+| `root` | what the project is, the subsystem map, the upstream boundary |
 
 ### Subsystems
 
-| Node | Repo/path | Notes |
+| Node | Path | Notes |
 |---|---|---|
-| `subsystem.{{name}}` | `{{path}}` | … |
+| `subsystem.app-ui` | `crates/rf-app`, `themes/` | interface |
+| `subsystem.app-features` | `crates/rf-app` | behaviour behind the interface |
+| `subsystem.windows-integration` | `crates/rf-win`, `rf-startup`, `rf-glass` | everything that talks to Windows |
+| `subsystem.process-boundaries` | `crates/rf-dialog`, `rf-shellguard`, `rf-elevate`, `rf-launcher` | code in other or separate processes |
+| `subsystem.core-data` | `crates/rf-core`, `rf-archive`, `rf-nearby`, `rf-settings`, `rf-i18n`, `rf-convert` | shared rules and formats |
+| `subsystem.media` | `crates/rf-player`, `rustdecoder`, `rf-jxl`, `tools/gpustress`, `fuzz/` | playback and decoders |
+| `subsystem.cross-platform` | `macos/`, `crates/rf-mac`, `crates/rf-linux`, `packaging/linux` | macOS and Linux |
+| `subsystem.build-release` | manifests, `vendor/`, `.github/`, `packaging/`, `scripts/` | build, CI, release |
+
+### Domain and cross-cutting
+
+| Node | Owns |
+|---|---|
+| `domain.file-management` | vocabulary and invariants of file work |
+| `domain.shell-integration` | what Windows expects of a file manager or shell |
+| `crosscut.trust-boundaries` | where untrusted input or privilege crosses; takes the security pass |
+| `crosscut.data-integrity` | what protects the user's files and saved state; takes the security pass |
+
+### Expertise
+
+Each routes to its library page or standard and says when it is in play.
+
+| Node | In play for |
+|---|---|
+| `expertise.rust` | any Rust change; how tests are written here |
+| `expertise.swift` | the Mac app's Swift code |
+| `expertise.gpui` | drawing, windows and components |
+| `expertise.windows-rs` | calling Windows from Rust |
+| `expertise.windows-platform` | Windows behaviour: shell, elevation, pipes, COM |
+| `expertise.local-state-files` | any persisted file |
+| `expertise.github-actions` | workflows |
+| `expertise.velopack` | updates and installers |
+| `expertise.ureq` | HTTP requests |
+| `expertise.quinn` | Ferry's transport |
+| `expertise.rustls` | Ferry's certificates and TLS |
+| `expertise.mdns-sd` | Ferry's discovery |
+| `expertise.russh` | SFTP |
+| `expertise.filmcraft` | software media decoding |
+| `expertise.image` | picture decoding |
+| `expertise.zip` | ZIP files |
+| `expertise.sevenz-rust2` | 7z files |
+| `expertise.uniffi` | the Rust and Swift bridge |
+
+### Leaves
+
+Collections, each opened through the node that owns the leaf: `product/`,
+`architecture/`, `api/`, `data/`, `design/`, `legal/`, `best-practices/`,
+`libraries/`, `runbooks/`, `decisions/`, `specs/`, `plans/`, `tools/`,
+`sources/`. `prompts/` and `evaluations/` record that the product has no AI
+feature.
 
 ## Cost discipline
 

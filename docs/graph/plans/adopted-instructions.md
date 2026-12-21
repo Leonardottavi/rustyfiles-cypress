@@ -24,4 +24,6 @@ rule it cared about most.
 
 ## Entries
 
-- [ ] `CLAUDE.md.bak-20261221-211645` — replaced CLAUDE.md on 2026-12-21; not yet migrated.
+- [x] ~~`CLAUDE.md.bak-20261221-211645` — replaced CLAUDE.md on 2026-12-21; not yet migrated.~~
+  Struck 2026-12-21 as a duplicate: the backup holds one line, `@AGENTS.md`, and
+  the new `CLAUDE.md` still imports that file on its first line.

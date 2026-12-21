@@ -1,5 +1,15 @@
 # Specs index
 
+No spec exists yet (2026-12-21). Growth wrote none: the behaviours worth a
+contract are listed as candidates in [grill.md](../plans/grill.md) §16, and a
+spec is written through `protocol.specify` when work reaches one of them.
+
+Searched: `docs/graph/specs/`, and every tracked path containing `spec`, `adr`
+or `rfc`. The only hit outside CYPRESS's own files is
+`packaging/linux/rustyfiles.spec`, an RPM package file. `docs/design/*.md` and
+`docs/nearby-protocol.md` are the project's own design and protocol notes. They
+are evidence for a future spec and carry no executable contract.
+
 | ID | Title | Status | Owner | Last reviewed |
 |---|---|---|---|---|
 

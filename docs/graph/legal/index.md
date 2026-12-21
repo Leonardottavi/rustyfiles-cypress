@@ -1,85 +1,47 @@
-# Legal & regulatory index
+# Legal and regulatory index
 
-This file is the scope instruction for `agent.legal`: the one place that
-says which of the instruments on disk bear on this project, which do not and
-why, and what the corpus does not carry at all. It is a determination, it is
-revised as the project evolves, and it is the *only* legitimate way to narrow
-what the analyst considers.
+Scope instruction for `agent.legal`. **This project carries no legal corpus.**
+The owner chose that when CYPRESS was placed (`.cypress/seed.json`:
+`legal_corpus: no`), so `docs/graph/legal/corpus/` does not exist.
 
-One home per fact, and the line is strict. `corpus/` holds the **citation**:
-what the rule says and how strongly that is sourced. The project's
-**application** of the rule (which of its systems engage it, what was found,
-what was decided) belongs to the owning node or decision record that makes the
-claim, and cites the entry id.
+What follows from it:
 
-`corpus/` beside this file is the seed's `legal-corpus/`, placed **whole** on
-the owner's decision (`grow.legal-corpus`). Every page it ships is here or none
-is. Mark an irrelevant page with an `out of scope` row below and keep the page
-on disk; deleting it is the wrong move. The analyst has no web access, so a
-page that is not on disk is indistinguishable from an instrument that does not
-exist, and its `no corpus entry → no claim` rule would turn your import filter
-into a confident "this does not apply" (`corpus/_schema.md` §"Whole corpus,
-or none").
+- `agent.legal` has no entry to cite, so it can record technical facts and must
+  refuse every legal claim. No page here states what a law requires of
+  rustyfiles.
+- Placing the corpus later is the owner's decision (`grow.legal-corpus` in
+  `docs/graph/protocols/grow.md`). It is placed whole, and then this page gets a
+  scope row for each instrument in it.
 
-## Scope for this project
-
-Every instrument the corpus carries gets a row. `in scope` means the analyst
-reasons from it; `out of scope` means it does not, **for the stated reason**,
-until someone changes this line.
-
-| Instrument | Scope | Why — the project fact that decides it | Reviewed |
-|---|---|---|---|
-| <corpus page> | in scope / out of scope | <the evidenced reason, with a path> | YYYY-MM-DD |
-
-## National layer — which jurisdiction, and whether it is carried
-
-The corpus's EU and international pages are jurisdiction-neutral. Its
-**national** pages are only as wide as what has been ingested, so this section
-says which jurisdiction governs this project and whether `corpus/national/`
-actually holds it. Where it does not, every national instrument belongs in the
-table below as an ingest request: `agent.legal` refuses on them until a
-`research-scout` pass lands them. Until then the analyst reasons only from the
-governing jurisdiction's own statutes, because a neighbouring country's statute
-read across looks authoritative and is wrong.
+## Jurisdiction
 
 | Fact | Value |
 |---|---|
-| Established under | `<country>` (`.cypress/seed.json` → `legal_jurisdiction`) |
-| Carried by `corpus/national/` | yes / **no — ingest pending** |
-| Evidence for the establishment | `<path, or: owner's assertion, undocumented in the plant>` |
+| Governing jurisdiction | undecided (`.cypress/seed.json`: `legal_jurisdiction`) |
+| National law on disk | none |
 
-## Not in the corpus at all
+## Not carried
 
-An instrument this project plausibly engages that `corpus/` does not carry.
-The analyst cannot reason about these and must refuse; that refusal is correct.
-Each row is an ingest request, not a gap to be filled from memory.
+Each row names a subject the source raises. It does not say that the subject
+applies. For all of them the status is `not carried, not assessed`.
 
-| Instrument | Why it may apply here | Status |
-|---|---|---|
-| <name> | <the project fact that raises it> | `not recorded — ingest pending` |
+| Instrument or subject | Project fact that raises it |
+|---|---|
+| GDPR (Regulation (EU) 2016/679) | the program sends data to other computers: [user-data-transmission.md](user-data-transmission.md). One retrieved source exists, [normalized](../sources/normalized/user-data-transmission-gdpr.md); it is background, not a corpus entry |
+| ePrivacy rules, EDPB guidance, case law | same fact; nothing retrieved |
+| National data-protection law, inside or outside the EU | same fact; jurisdiction undecided |
+| Export rules for cryptography | TLS, SSH and AES archive encryption ship in the program (`crates/rf-nearby`, `crates/rf-win/src/sftp.rs`, `crates/rf-archive`); no classification document in the tree |
+| Codec patents | decoders for H.264, HEVC, AAC, ProRes and DNx are used or shipped (`crates/rf-player`, `crates/rustdecoder`); no notice found |
+| UnRAR licence | `README.md` says the author's RAR reader learned the format from the UnRAR source |
+| Open-source licence duties | `LICENSE` (MIT), `deny.toml`, fonts under `crates/rf-app/assets/fonts`, `themes/zed/`, `vendor/velopack/` |
+| SignPath Foundation, Microsoft Store and Apple programme terms | signing and packaging in `.signpath/`, `packaging/msix/`, `macos/tools/release.sh`. SignPath terms were retrieved ([normalized](../sources/normalized/signpath-github-actions.md)) and not assessed |
 
 ## Project-authored leaves
 
-Rows for anything this project authored beside the corpus — a contractual
-regime the corpus does not cover, for instance.
+| Leaf | Kind | Load when | Verified |
+|---|---|---|---|
+| [user-data-transmission.md](user-data-transmission.md) | technical facts, no legal reading | a change adds or alters a network request, or `PRIVACY.md` is edited | read from source 2026-12-21, not run |
 
-| Instrument | Kind | Page | Provisions covered | Verified | Status |
-|---|---|---|---|---|---|
-
-## Before citing anything here
-
-- **Grade each entry on its own sourcing.** One page may hold entries of very
-  different sourcing strength. A page-level "verified" banner over mixed
-  provenance is a falsification.
-- **Re-check currency before each use.** Re-read the entry's `verified` date
-  and status every time before relying on it; a citation that shipped once is
-  not thereby current.
-- **State the edition.** For any amendable instrument, record whether the text
-  is the original or the consolidated version — an unamended reading of an
-  amended rule reads exactly like a correct one.
-- **Write `not recorded` for any unknown.** An article number, date, threshold,
-  or URL comes from a corpus entry, never from memory; `not recorded` is a
-  usable answer, a plausible guess is not.
-
-Entry contract and the full field vocabulary: `_schema.md` in this directory if
-the project keeps one, otherwise the seed's `legal-corpus/_schema.md`.
+Existing compliance documents: `PRIVACY.md`, `SECURITY.md`, `LICENSE`. No data
+processing agreement, SBOM or export statement was found in the top level,
+`docs/` or `.github/`.

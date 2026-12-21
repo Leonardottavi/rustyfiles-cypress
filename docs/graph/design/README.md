@@ -25,3 +25,11 @@ A leaf here carrying node frontmatter is never routed: graph lint scans
 only the node and machinery directories. A leaf is reached through an
 `artifacts:` edge from its owning node, so add that edge when you add the
 leaf.
+
+## Leaves
+
+- `desktop-ui.md`: load when changing or reviewing a window, dialog, control, interaction state,
+  keyboard path, right-to-left layout or accessibility in `crates/rf-app`.
+- `tokens.md`: load when choosing or changing a colour, size, font or material, or checking contrast.
+
+Both describe the interface as it is, from source. `subsystem.app-ui` owns the edges to them.

@@ -1,100 +1,93 @@
 # Operations
 
-The steady-state operations reference: what to watch, what breaks, how to
-triage. Keep this file matched to what the environment can do today: a
-drifted or aspirational operations doc is worse than none, because it is
-trusted.
+rustyfiles is a desktop program. There is no server to watch: it runs on users'
+PCs, and what can be observed is its log files, GitHub, and reports from people.
+Read from the source on 2026-12-21; nothing here was executed.
 
 ## Boundaries
 
-What the procedures in this file may not touch, written before any of
-them, so that a person or an agent running one does not have to infer
-the limits from the commands.
+- Off limits: the user's own rustyfiles settings, `explorer.exe`, the shell
+  setting in the registry, and anything needing administrator rights
+  (`AGENTS.md`).
+- Credentials: none are needed for local diagnosis. Release credentials:
+  `release.md`.
+- Logs are private. They sit on a user's PC and can name programs and files;
+  what each one may contain has not been audited. Ask for the lines that matter,
+  not the whole file, and never paste one into a public issue for someone.
 
-- Off limits: `<environments, hosts, credential groups this file never
-  touches>`
-- Credential: `<where it comes from; read from the environment in
-  process, never printed, never pasted into a brief or a log>`
-- Logs not to read: `<logs that may hold secrets or env values, and why>`
+## Where to look
 
-## Dashboards
+| What | Where |
+|---|---|
+| User reports | GitHub issues, form `.github/ISSUE_TEMPLATE/bug_report.yml` |
+| Security reports | GitHub private advisories (`SECURITY.md`) |
+| Build, release and fuzz runs | GitHub Actions, `.github/workflows/` |
+| Antivirus results for a release | end of its release notes (`virustotal.yml`) |
 
-| Dashboard | What it shows | Link |
-|---|---|---|
-| `<name>` | `<the signal>` | `<link>` |
+There are no dashboards.
 
 ## Alerts
 
-| Alert | Condition (threshold) | Why it matters | Who acts |
+None are defined in the source. A nightly fuzz failure uploads the crashing
+input as `fuzz-crash-<target>`, but who is told, and how, is not recorded.
+
+## Log files
+
+`<settings>` is `%APPDATA%\rustyfiles` and `<local>` is
+`%LOCALAPPDATA%\rustyfiles`. With `RUSTYFILES_CONFIG_DIR` set, both are that
+folder; in a portable copy, both are its own `data` folder (not confirmed for
+`shell-guard.log`).
+
+| File | What it holds | Kept |
+|---|---|---|
+| `<settings>\rustyfiles.log` | warnings and errors, start and GPU notes | 1 MB, then one `.log.old` |
+| `<settings>\crash.log` | each panic, with a backtrace | no size limit seen |
+| `<settings>\shell-guard.log` | the shell guard's decisions | 200 KB, then one `.log.old` |
+| `<local>\shell-startup.log` | the last start-up programs run in shell mode | written anew each run |
+| `<local>\shell-timing.log` | shell start timing | written anew each start |
+| `%LOCALAPPDATA%\rustyfiles\dialog.log` | which app asked for an Open/Save dialog, and the answer; not moved by the settings variable | 256 KB, then deleted and started again |
+
+The elevated helper writes no log.
+
+## More detail when needed
+
+- `RUST_LOG=<filter>` for one run. For the shell host, which does not get that
+  variable: `rustyfiles --shell-restart --log=<filter>`, and `--log=off` to
+  stop. This restarts the running shell host or dock.
+- `RUSTYFILES_TRACE_START`, `_TRACE_OPEN`, `_TRACE_LIVE`, `_TRACE_STALL`,
+  `RUSTYFILES_LOOK_TRACE`, `_VIDEO_TRACE`, `_GPU_LOG`.
+- `RUSTYFILES_TRACE_HANDOVER=<file>`. Give a path: the value `1` writes to the
+  system temp folder.
+- `rustyfiles-shellguard.exe --check` tests itself. `--dry-run`, with an optional
+  `--simulate crash-loop|escape|user-exit`, prints what it would do and changes
+  nothing (`crates/rf-shellguard/src/cli.rs`).
+
+## Common failures
+
+| Symptom | Likely cause | First check | Fix |
 |---|---|---|---|
-| `<name>` | `<threshold + rationale>` | `<user/operational impact>` | `<role>` |
+| Open/Save dialogs in other apps fail | rustyfiles' files were removed without an uninstall | is the program still there? | start rustyfiles again; if it cannot start, the command at `README.md`, "Open/Save dialogs in other apps fail or crash" |
+| No folder opens | the same, with rustyfiles as default file manager | the same | the command at `README.md`, "No folder opens any more" |
+| Sign-in keeps starting a broken shell | the `Shell` value is still set | `shell-guard.log` | the line `REPAIR_LINE` in `crates/rf-shellguard/src/messages.rs`, then sign out |
+| Another app crashes when a dialog opens | our dialog DLL runs inside that app, and a panic in it ends the app (from static reading, not reproduced) | `dialog.log` | file it with the app's name; `subsystem.process-boundaries` |
+| An update never arrives | automatic updates off, `RUSTYFILES_CONFIG_DIR` set, a Store copy, or no newer version | `rustyfiles.log`; Settings › About | depends on the cause |
+| A user reports malware | a copy from a look-alike site (`README.md`, "Install") | where it was downloaded | point to the official sources |
 
-Every alert names a threshold **and its rationale**. Every alert fires only on
-a condition a human acts on; downgrade or remove the rest, because alert
-fatigue is a reliability risk. Every alert also names how its own delivery is
-confirmed, because an alert nobody receives is the same as no alert, and the
-difference shows only on the day it matters. Where a signal is the only
-automated protection for a hazard, the check that the signal still fires is
-itself a gate.
+The three registry fixes change a user's PC. The user runs them; an agent does
+not.
 
-## Common failures and triage
+## Outcomes that look wrong and are not
 
-| Symptom | Likely cause | First check | Fix / escalation |
-|---|---|---|---|
-| `<what you see>` | `<usual cause>` | `<command/dashboard>` | `<action, or who to escalate to>` |
+For releases: `release.md`. In CI, `check-linux-app` can be red inside a green
+run (`continue-on-error`, `ci.yml:88-104`).
 
-### Expected non-green outcomes
+## What cannot be done here
 
-Some procedures go red by design: a scan that fails on findings above its
-threshold, a publish refused from a branch that may not publish. List each
-one with the field that proves it is the designed verdict, so that nobody
-chases it as a defect.
+Absent (2026-12-21), owner not recorded:
 
-- `<procedure>`: `<the red it produces>`, designed, proven by `<field or
-  log line>`
-
-Only a red listed here is expected, however familiar another has become.
-A gate that stays red for a reason unrelated to what it guards goes in
-`verification.md` as chronically red, with an owner.
-
-## Inspecting the running system
-
-- Inspect runtime / logs: `<cmd>` — with redaction; never emit secrets or
-  sensitive fields to logs or traces.
-- Trace the broker / queue / dead-letter state: `<cmd>`
-- Check external-dependency health: `<cmd>`
-
-## First access on a fresh environment
-
-When the seed data deliberately carries no credential, a fresh environment
-has no working login until an operator creates one, and that step belongs
-here. If the procedure has its home in another runbook, link it rather
-than restating it, and record here what to know before running it. Mark
-any fallback it names (a self-service reset, a recovery address)
-*unproven* until someone has exercised it: a fallback nobody has tried
-may be decorative.
-
-- Procedure: `<link to its one home>`
-- Before you run it: `<forced first-login steps, what they block>`
-- Fallback: `<fallback>`, proven `<date>` | unproven
-
-## Pre-flight before a first deploy
-
-The few commands that retire the largest risks of a deploy nothing has
-yet exercised, in the order to run them. The paragraph says *why* each
-risk matters; the command says *how you check*. Mark each one *executed*
-(with the date and result) or *not executed*, so the list never reads as
-done when it was only written.
-
-1. `<cmd>`: retires `<risk>`; executed `<date, result>` | not executed
-
-## What this operator cannot do here
-
-An empty table above means one of two things, and they are not the same: the
-row has not been filled in, or the capability does not exist. Say which. List
-every operational capability this environment lacks, each recorded the way a
-missing gate is recorded, with the owner who would add it and the promise
-above that it shrinks.
-
-- `<capability>`: absent (YYYY-MM-DD) — `<reason>`; owner `<who>`; bounds
-  `<which promise above is smaller because of this>`
+- **Crash reports from users' PCs.** `PRIVACY.md` states there is no telemetry.
+  An incident starts when a person reports it.
+- **Staged rollout or a remote off switch.** None was found in the update code.
+  A release is offered to every copy on its channel.
+- **Going back to an older version.** `rollback.md`.
+- **A test of the released files.** `release.md`, "After the release".

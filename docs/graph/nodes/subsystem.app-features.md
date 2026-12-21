@@ -1,0 +1,110 @@
+---
+id: subsystem.app-features
+tier: 2
+kind: subsystem
+title: app-features — rf-app behaviour (entry modes, operations, search, DirectLook, updates, add-ons, network)
+repo: crates/rf-app
+owns:
+  - app-features.menu
+  - app-features.entry-dispatch
+  - app-features.operation-flow
+  - app-features.outbound-connections
+  - app-features.isolation-switches
+requires:
+  - expertise.rust
+peers:
+  - subsystem.app-ui
+  - subsystem.windows-integration
+  - subsystem.process-boundaries
+  - subsystem.core-data
+  - domain.file-management
+  - crosscut.trust-boundaries
+  - crosscut.data-integrity
+libraries:
+  - velopack
+  - ureq
+artifacts:
+  - api/cli.md
+  - api/web-endpoints.md
+  - architecture/rustyfiles-web.md
+  - decisions/adr-0001-vendored-velopack.md
+  - decisions/adr-0002-ring-not-aws-lc.md
+load_when:
+  - "command line argument, start-up mode, second launch, single instance"
+  - "status center, copy progress, undo, redo"
+  - "HyperSearch, quick search, quick jump, command palette"
+  - "DirectLook, preview viewer, space bar preview"
+  - "check for updates, update channel, installer hooks"
+  - "add-on, add-on store, theme store, HyperDownload"
+  - "speed test, share link, outbound connection, proxy"
+  - "converter, convert a file, helper process"
+  - "Ferry in the app, send to another computer"
+est_tokens: 1100
+---
+
+# app-features
+
+## What this is
+
+What `rustyfiles.exe` does, apart from drawing: start-up, file operations, search, preview,
+conversion, updates, add-ons and every connection the app opens. The interface is
+`subsystem.app-ui`, in the same crate.
+
+## What you must know
+
+**Entry.** `lib.rs:1142` `main` is one linear dispatcher over `argv[1]`. Helper and worker modes exit
+before settings and logging; `installer::startup` (Velopack hooks, may exit) runs before the window
+modes. A launch with a running copy is handed over a pipe (`rf_win::handover`). The flags
+are contracts: `api/cli.md`.
+
+**One exe, many roles.** The main window, dock/shell host, DirectLook, picker and the converter and
+thumbnail helpers are all `rustyfiles.exe`. Decoders and converters run in helper processes so that a
+crash ends the helper only. The process map is `architecture/process-topology.md`.
+
+**Operation flow.** `ops.rs` decides (permanent or bin, ask or not) → `status_center.rs` opens a card
+and a thread per operation → `rf_win::fileops`. `undo.rs` keeps the app's own undo list: 50 entries,
+in memory, lost at exit. Which engine runs is `domain.file-management`; what may never be lost is
+`crosscut.data-integrity`.
+
+**Connections.** Every host the app contacts, with its trigger and default, is in
+`api/web-endpoints.md`. Shared proxy and certificate handling is in `addons.rs` `agent_with`; use it
+for a new connection, list the host there, and check that `PRIVACY.md` still holds.
+`addons.json` and `themes.json` are read from `main`: a merge reaches users without a release.
+
+**Isolation switches.** `RUSTYFILES_CONFIG_DIR` moves the settings and also turns off update checks,
+registry re-pointing and the state API. `RUSTYFILES_MULTI_INSTANCE=1` turns off handover, the search
+pipe and the DirectLook wake. Use both for every trial run.
+
+## Sharp edges
+
+All 2026-12-21, from static reading, not reproduced.
+
+- Modes are tested at `argv[1]` only: a flag in another position is ignored or read as a path. A mode
+  added above `installer::startup` skips the Velopack hooks.
+- An update must be applied only on a start the user meant, never by a side process or an MSIX host
+  (`installer.rs:30-57`).
+- Positional booleans are easy to misread: `fileops::delete(&sent, false)` recycles.
+- Tests in `bench.rs` run `tasklist` and `taskkill`; read a test before running it alone.
+
+## Where the code is
+
+- `crates/rf-app/src/lib.rs` — dispatcher, dialog registration, main services
+- `crates/rf-app/src/{ops,status_center,undo,archive_view}.rs`, `organizer/` — operations
+- `crates/rf-app/src/{quick_search,search_pipe,quick_jump,search_kinds}.rs` — search
+- `crates/rf-app/src/look/` — DirectLook · `convert_*.rs` — converters
+- `crates/rf-app/src/{installer,addons,themes_market,ferry,state_api}.rs` — updates, stores, network, scripts
+
+## Leaves
+
+- `api/cli.md`: load when a command-line flag or start mode is added, changed or called.
+- `api/web-endpoints.md`: load when anything contacts the network.
+- `architecture/rustyfiles-web.md`: load when the speed-test link or the website contract is touched.
+- `decisions/adr-0001-vendored-velopack.md`: load when Velopack is updated or patched.
+- `decisions/adr-0002-ring-not-aws-lc.md`: load when ureq, rustls, russh or quinn is updated.
+
+## Neighbours
+
+- `subsystem.windows-integration`: the Win32 side of every operation.
+- `subsystem.process-boundaries`: picker pipe, elevated helper, guard exit codes.
+- `subsystem.core-data`: archive, Ferry, converter and settings engines.
+- `crosscut.trust-boundaries`: updates, add-ons, pipes; cross before changing any of them.

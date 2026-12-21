@@ -15,7 +15,32 @@ and need no row here; a plant can still write its own card for one.
 | Tool | Card | What it does | Path | Owner | Stability | Last reviewed |
 |---|---|---|---|---|---|---|
 
+No row yet. The project's own scripts are reusable, but no test covers them
+(searched the tree on 2026-12-21), and `toolcraft.durability-criteria` asks for
+one.
+
 <!-- Add a row each time the close-out catalogs a new tool card in this directory. -->
+
+## Project scripts without a card
+
+Use these instead of writing a new one. Each script's header is its
+documentation. None was run during growth.
+
+| Script | What it does | Watch out |
+|---|---|---|
+| `scripts/i18n_source.py [--check]` | brings `_source.json` up to date with the program's texts | without `--check` it rewrites the file |
+| `scripts/i18n_check.py [codes]` | checks locale files for missing texts and changed placeholders | read-only |
+| `scripts/i18n_todo.py <code>` or `--all` | lists what a locale still has to translate | writes to `target/i18n/` |
+| `scripts/i18n_merge.py <code> <file> [--replace]` | checks translations and puts them into a locale | writes locale files, which are the maintainer's (`AGENTS.md`) |
+| `scripts/i18n_audit.py crates/rf-app/locales` | lists texts left identical to English | read-only |
+| `scripts/zed_themes.py` | rebuilds the community themes and their part of `themes.json` | network; what it writes reaches users once on upstream `main` |
+| `scripts/install.ps1` | builds and installs for the current user | changes the real PC; never as a test |
+| `scripts/msix-pack.ps1` | packs the Microsoft Store edition | uses the system temp folder unless `-Stage` is given |
+| `scripts/vpk-sign.ps1` | replaces Velopack's launcher with ours | called by `vpk pack` in `release.yml`, not by hand |
+| `tools/shot.ps1`, `tools/run-shot.ps1`, `tools/ui.ps1` | screenshot and drive a running rustyfiles | act on the real desktop |
+| `tools/hybrid-bench.ps1` | measures GPU/CPU renderer switching and frame times | needs release builds of `rustyfiles` and `gpustress`; uses the system temp folder unless `-OutDir` is given |
+| `tools/make_icon.py`, `tools/make_wordmark.py`, `tools/splash/make_splash.py` | make the icon, wordmark and splash images | not read further |
+| `macos/build.sh`, `macos/tools/*`, `packaging/linux/build-*.sh` | build and package for macOS and Linux | only on that system (`subsystem.cross-platform`) |
 
 ## Examined and declined
 
@@ -26,3 +51,4 @@ answer.
 
 | Candidate | Where it ran once | Threshold not met | Event that would clear it | Decided |
 |---|---|---|---|---|
+| the `gate` shell function as a script with a test | `docs/graph/runbooks/verification.md`; tried on three harmless commands | no project gate has been run with it | the function is pasted for a third gate run, or a worker runs a row without it | 2026-12-21 |

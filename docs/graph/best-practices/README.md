@@ -66,3 +66,11 @@ A standard often turns on facts that are not software facts. Two kinds recur:
 
 | Page | Owning node | Grounding (`../sources/normalized/`) |
 |---|---|---|
+| [rust.md](rust.md) | `expertise.rust` | `rust-edition-2024.md`, `rust-errors-unsafe-api.md`, `rust-testing.md` |
+| [swift.md](swift.md) | `expertise.swift` | `swift-api-design.md`, `swift-concurrency-testing.md` |
+| [gpui.md](gpui.md) | `expertise.gpui` | `gpui-framework.md`, `gpui-kit-1.0.md` |
+| [windows-platform.md](windows-platform.md) | `expertise.windows-platform` | `windows-platform-com-dll.md`, `windows-platform-elevation-pipes.md` |
+| [local-state-files.md](local-state-files.md) | `expertise.local-state-files` | `local-state-files-atomic-replace.md`, `local-state-files-serde.md`, `local-state-files-toml.md` |
+| [github-actions.md](github-actions.md) | `expertise.github-actions` | `github-actions-release.md`, `github-actions-security.md` |
+| [file-management.md](file-management.md) | `domain.file-management` | `file-management-extraction.md`, `file-management-windows-names.md` |
+| [shell-integration.md](shell-integration.md) | `domain.shell-integration` | `shell-integration-operations.md`, `shell-integration-replacement.md` |

@@ -1,82 +1,71 @@
 # Incident response
 
-The first things to do when something is wrong in production, in order.
+What to do when a published rustyfiles harms users. The source holds no incident
+procedure except `SECURITY.md`; the facts below were read from the tree on
+2026-12-21. The general rules are in `method.incident-posture`.
 
-## First checks (the first five things)
+## First five checks
 
-1. `<dashboard / signal to look at first>`
-2. `<the health surface / smoke command>`
-3. `<recent deploys or config changes>`
-4. `<the dependency most likely implicated>`
-5. `<the queue / broker / dead-letter state>`
+1. Which version, which Windows, and where was it downloaded? A copy from a
+   look-alike site is not ours (`README.md`, "Install").
+2. Is it private? A security problem goes to a GitHub private advisory, not an
+   issue (`SECURITY.md`).
+3. What changed: the last release, or a recent commit to `addons.json` or
+   `themes.json`, which reaches users without a release?
+4. The log that covers the failing part (`operations.md`, "Log files").
+5. Did the release itself go wrong: each job of the `Release` run, and whether
+   the signing steps were skipped (`release.md`)?
 
-## Who / where
+## Who
 
-- On-call / owner: `<who>`
-- Dashboards: `<links>`
-- Escalation path: `<who, when>`
+- Upstream maintainer: `@gelenmedya` (`.github/CODEOWNERS`). Only upstream can
+  publish what installed copies update to.
+- On-call, a second contact, and an escalation path: not recorded.
 
 ## What shapes an incident here
 
-The loop below is generic; these facts decide how it is actually run
-here. Record each, or mark it `not recorded`, so every fact the loop
-depends on is explicit.
-
-- What tells you an incident has started: the signal, or its absence.
-  Where nothing alerts, the first step of the loop is a person noticing,
-  and the clock starts late by an unknown amount.
-- How long the evidence lives: the retention window of the logs,
-  metrics and traces the loop asks you to preserve. A short window makes
-  "capture before you contain" an ordering constraint rather than good
-  practice.
-- Which containment actions also destroy evidence. Where a restart, a
-  redeploy or a rebuild clears the record that explains the fault,
-  capture is a precondition of containment and not a parallel task.
-  Name them here.
-- What the failure domains actually are. Where one component sits
-  underneath several unrelated failure paths, or where containing one
-  unit and containing everything are the same act, the smallest
-  reversible containment is larger than it looks and the loop must say
-  so.
-- Who may authorize the destructive path, and how they are reached, with
-  the reaching itself recorded: an escalation path nobody has walked is
-  an assumption.
-- Which failures of the build and deploy machinery look like failures of
-  the thing being built. A runner that fills its disk or loses its
-  connection mid-job presents as a failed build; name the log line that
-  tells the two apart. Say too whether a run's overall status aggregates
-  jobs that do not matter equally. Where it does, read the per-stage
-  result before concluding that a deploy did or did not happen.
-
-Keep this section to what changes the loop's execution.
+- **It starts when someone reports it.** No telemetry and no alert, so the start
+  is late by an unknown time.
+- **The evidence is on the user's PC and small.** The logs are capped and
+  overwritten (`operations.md`). Ask for `crash.log`, `rustyfiles.log` and
+  `rustyfiles.log.old` before suggesting a restart with other log settings.
+- **A shell restart destroys evidence.** `shell-startup.log` and
+  `shell-timing.log` are written anew.
+- **Containment is slow.** There is no off switch and no downgrade
+  (`rollback.md`). The way out is a newer release, which each copy takes at its
+  next check, or a commit to the add-on or theme list for a problem there.
+- **Failures cross into Windows.** The Open/Save DLL runs inside other programs,
+  the shell guard decides what starts at sign-in, and the helper runs elevated.
+  Each has its own way to fail: `subsystem.process-boundaries`.
+- **Retention:** the build artifacts passed between release jobs are kept one
+  day. Other GitHub retention settings are not recorded.
 
 ## The loop
 
-1. **Contain and keep the evidence.** Stop the unsafe process and leave in
-   place the state that explains what happened.
-2. **Capture identifiers, not secrets.** Record environment, build/artifact
-   ref, and correlation ids; credentials and sensitive fields stay out of the
-   record.
-3. **Classify the boundary** the failure crosses (which service, which trust
-   boundary, which data class).
-4. **Preserve sanitized evidence** — logs with redaction, queue/dead-letter
-   snapshot.
-5. **Contain with the smallest reversible action** (see `rollback.md` — fix-
-   forward first; reversal is human-gated; destructive is a separate gate).
-6. **Verify recovery against the owning gate** (`verification.md` / the smoke
-   suite) — not by eyeballing.
-7. **Close the loop:** file the follow-up as a spec/`grill.md` §12 item, add
-   the protection `test-first.known-bug` chooses (the check that should have
-   caught it corrected or extended first), a new gate only where `verify`
-   owes one (`verify-new-gates`), and record the durable prevention rule via
-   `canonize`; the narrative stays in Records below.
+1. **Give the user a way out first**, from `operations.md`, "Common failures".
+   The user runs it.
+2. **Keep the evidence:** version, Windows version, the log lines that matter,
+   the exact file or steps. No personal paths or file names in public.
+3. **Reproduce it** in a copy with its own settings (`local-development.md`).
+   Until then the cause is a hypothesis.
+4. **Contain with the smallest reversible action.** For an add-on or theme, a
+   new commit with the previous entry, reviewed by the owner. For the program, a
+   fixed release.
+5. **Verify** with the gate that owns the property (`verification.md`), then with
+   the person who reported it.
+6. **Release** (`release.md`). For a serious fix, add the important mark to the
+   notes.
+7. **Close it:** the protection `test-first.known-bug` chooses, a follow-up row
+   in `docs/graph/plans/grill.md`, and the durable rule through
+   `protocol.canonize`. For a security report, publish the advisory once the
+   fixed release is out (`SECURITY.md`).
 
 ## Records
 
 ### Incident <date> — <one-line title>
-- Impact: `<who/what was affected>`
-- Root cause / boundary: `<...>`
-- Contained by: `<action>` — Recovery verified by: `<gate>`
-- Follow-up: `<spec/grill row + protection added (check extended, guarantee or regression test) + gate, if owed>`
+- Impact: `<who and what was affected, which versions>`
+- Cause and boundary: `<...>`
+- Contained by: `<action>`; recovery verified by: `<gate>`
+- Follow-up: `<row, protection added>`
 
 <!-- Append per incident. The follow-up items are the point, not the story. -->

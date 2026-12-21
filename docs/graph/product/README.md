@@ -1,40 +1,9 @@
 # Product
 
-User-facing requirements, flows, and acceptance criteria. The section
-skeletons below are the contract for each file; `product` (the agent)
-authors and maintains them.
+- `requirements.md`: who the product is for, what it does today, its stated
+  limits, and which node owns each capability. Owner: `root`.
 
-- `requirements.md` — primary user, problem, outcome, success
-  criteria, non-goals, constraints, roadmap. Sections:
-
-  ```markdown
-  ## Primary user
-  ## User problem (in their words)
-  ## Desired outcome
-  ## Current workaround
-  ## Success criteria (measurable)
-  ## Non-goals
-  ## Constraints
-  ## Risks
-  ## Roadmap (priorities beyond the first slice)
-  ```
-
-- `user-flows.md` — flow-by-flow walkthrough. Per flow:
-
-  ```markdown
-  ## Flow: <name>
-
-  ### Entry point
-  ### User intent
-  ### System response
-  ### Success state
-  ### Empty state
-  ### Loading state
-  ### Error state
-  ### Permission state
-  ### Recovery path
-  ### Accessibility considerations
-  ```
-
-- `acceptance-criteria.md` — rolled-up acceptance criteria from
-  every active spec, for stakeholder review.
+Not written: `user-flows.md` (the observed interface is in `design/`) and
+`acceptance-criteria.md` (a roll-up of active specs, and none exists). The
+`product` agent adds them, one flow or spec at a time, when a task needs them.
+The goal the work serves is in `plans/objectives.md`.

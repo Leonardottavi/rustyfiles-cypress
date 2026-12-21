@@ -176,3 +176,44 @@ stated with their subject above.
   thread as dedicated threads.
 - Reuse per-frame buffers; the heaviest hidden allocations are inside toolkit
   image draws (`crates/fltk`).
+
+## Project notes
+
+This project's pin, role and sharp edges, all 2026-12-21, read from source; nothing was built or run.
+
+**Pin**
+
+| What | Value | Where |
+|---|---|---|
+| Edition, resolver | 2024, resolver 3 | root `Cargo.toml`; `crates/rf-mac/Cargo.toml` sets the edition itself |
+| Toolchain | not pinned: no `rust-toolchain` file, no `rust-version` | CI installs `stable` (`.github/workflows/ci.yml`); `README.md` asks for 1.95 or newer, which nothing enforces |
+| Workspaces | three: root, `crates/rf-mac`, `fuzz/`, each with its own lockfile | root `Cargo.toml` `exclude` |
+| Targets | x64 and ARM64 Windows (`-msvc`), x86_64 and aarch64 Linux, Apple silicon and Intel | `ci.yml`, `release.yml`, `macos/build.sh` |
+
+**Role.** Every program except the macOS interface is Rust.
+
+**Build settings** (root `Cargo.toml`, `.cargo/config.toml`)
+- `release`: `opt-level = 3`, `lto = "thin"`, `codegen-units = 4`, `panic = "abort"`, `strip = true`.
+- `fast` inherits `release` without LTO, for quick optimized builds; it aborts on panic too.
+- `dev` builds dependencies, `rf-core` and `rustdecoder` at `opt-level = 2`.
+- `crates/rf-mac` has its own release profile, which does not set `panic`, so it unwinds.
+- Both Windows targets link the C runtime statically (issue 448).
+
+**Sharp edges**
+- `catch_unwind` holds nothing in a root release build. The tree still calls it around decoders and in
+  `crates/rf-elevate/src/win.rs:449`; the comment at `crates/rf-win/src/dc_thumb.rs:275` says so. From
+  static reading, not reproduced.
+- The abort also applies to the in-process DLL `rf-dialog`, where it ends the host program.
+- Some `rf-win` sources are compiled into other crates through `#[path]` (`rf-elevate`, `rf-launcher`,
+  `rf-linux`): a new `crate::` dependency there breaks them. On Linux `rf-app` and `rf-settings` alias
+  `rf_linux` as `rf_win`.
+- The lockfiles drift: `rf-mac` holds older versions of shared crates. Its `serde_json` is 1.0.154,
+  inside RUSTSEC-2026-0649 and -0650 (fixed in 1.0.157, which the root lock has); whether the
+  vulnerable feature is enabled there was not checked. CI's `cargo-deny` job runs on the root manifest.
+- The Edition Guide says the never-type fallback changes in Rust 1.100 on every edition. CI follows
+  `stable`, so it can differ from a developer's older toolchain. Not verified against release notes.
+
+**Sources:** [edition 2024](../sources/normalized/rust-edition-2024.md),
+[errors, unsafe, API](../sources/normalized/rust-errors-unsafe-api.md),
+[testing](../sources/normalized/rust-testing.md). The stance is in
+[best-practices/rust.md](../best-practices/rust.md).

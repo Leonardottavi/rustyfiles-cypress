@@ -1,92 +1,69 @@
 # Rollback
 
-How to get back to a known-good state, how fast, and what data is preserved.
+**No rollback procedure exists in this project** (absent, 2026-12-21; owner not
+recorded). Searched for "rollback", "roll back" and "downgrade" in `README.md`,
+`CONTRIBUTING.md`, `SECURITY.md`, `docs/` (without `docs/graph/`), `.github/`,
+`packaging/`, `scripts/` and `macos/tools/`: nothing. This page states what the
+source says about going back, and invents no steps.
 
-## Doctrine (read before acting)
+## What to do instead
 
-- **Fix-forward is the default.** On a failure, the first move is the smallest
-  reversible containment or a forward fix, not a reversal. Reversal is for
-  when forward is slower or riskier than going back.
-- **Reversal waits for a human.** A rollback or restore runs ONLY on an
-  explicit human go-ahead that names the resource and the intent, never on its
-  own or as a reflex. A tool proposes and stops.
-- **Reversible before destructive.** A config/artifact rollback (no data loss)
-  is a different, lower gate than a data restore (destructive, lossy). Take
-  the reversible path whenever it recovers the fault; the destructive path is
-  the last resort.
+Fix forward: ship a newer version (`release.md`). `SECURITY.md` works this way
+too: only the latest release gets fixes. `method.incident-posture` §1 holds the
+general rule. Any reversal waits for a person who names the release and the
+intent.
 
-## Recorded before each release
+## Why going back does not work by itself
 
-What the pre-release record must hold is set by `method.release-posture`
-§2; these are its fields, filled per release before deploying.
+- **The app only moves up.** An update is offered only when its version is
+  strictly newer (`crates/rf-app/src/installer.rs`, test comment on channel
+  switches). Velopack can go down with `AllowVersionDowngrade`; no code in
+  `crates/` sets it.
+- **Taking a release down does not reach copies that already updated.** They
+  stay on the bad version until a higher one is published.
+- **Other channels move on their own.** winget gets a pull request for each
+  release. Scoop, Homebrew and the Microsoft Store have no procedure in this
+  tree.
+- **Settings may not go back cleanly.** The new version migrates
+  `settings.toml` when it loads it, and nothing in the source describes the way
+  back. Theme appearance data refuses unknown keys
+  (`crates/rf-settings/src/appearance.rs`), so an older version can reject what
+  a newer one wrote.
 
-- Previous build identifiers: `<artifact@digest per component>`
-- Defect in the previous artifact: `<per component: whether its previous
-  artifact still carries the defect this release fixes: yes, no or
-  unknown>`. A component whose answer is yes has no good anchor to
-  return to, and reverting it brings the defect back.
-- Migration compatibility: `<reversible | irreversible, and whether
-  deployment auto-applies it>`
-- Message-schema compatibility: `<can the previous artifact read what the
-  new one writes>`
-- Derived state: `<caches, search or vector indexes, materialized views;
-  can the previous artifact use what the new one built>`. Reverting code
-  over a derived store the newer version built is a mixed-version state
-  too, and Path A below does not undo it.
+Not recorded: whether installing an older `Setup.exe` over a newer copy works,
+and what deleting a GitHub release does to later delta packages.
 
-## Path A — config / artifact rollback (reversible, no data migration)
+## Add-ons and themes
 
-1. Repoint each unit whose previous artifact is good to that immutable
-   artifact reference, one unit at a time rather than the release as a
-   whole: `<cmd>`. A unit left on the new artifact, because its previous
-   one carries the defect or because it was not part of the fault, is
-   named in the record with the reason.
-2. Re-run the smoke gate: `<cmd>` — a gate asserting the current artifact
-   identity is *expected* to go red here, because the reversal deliberately
-   restored an earlier one, and that red is the gate working. Update the
-   expectation to the restored artifact's identity in the same change as the
-   reversal (`protocol.verify` owns why), keeping it pinned to one exact
-   version, because catching a stale artifact is this gate's job.
-3. Keep every previous artifact reference until that gate passes: an
-   anchor deleted early leaves the next reversal nothing to return to.
-- How fast: `<target>`
-- Data preserved: all; this path touches no data.
+`addons.json` and `themes.json` are read live from upstream `main`, so restoring
+the previous entry with a new commit changes what users are offered next. What
+that does to an add-on already installed is not recorded.
 
-## Path B — data restore (destructive — separate, explicit approval)
+## User data
 
-1. Human go-ahead recorded (who, when, naming the datastore): `<...>`
-2. Restore from the captured rollback point: `<cmd>`
-3. Verify integrity + re-run the smoke gate: `<cmd>`
-- How fast: `<target>`
-- Data preserved / lost: `<exactly what the restore window drops>`
+There is no server and no central data, so there is no data restore to run. The
+app takes no scheduled backup of a user's settings. An unreadable
+`settings.toml` is set aside and defaults are used (`rf_core::backup_corrupt`);
+that is a safety copy, not a backup. See `crosscut.data-integrity`.
 
-## Path B when the capability does not exist yet
+## What has to exist before a rollback can be written
 
-Fill this section with the ordered chain of what would have to exist before a
-restore procedure could be written, each item a precondition of the next,
-recorded `absent (YYYY-MM-DD)` with its owner, because an invented restore is
-believed exactly when it matters most and a blank section reads as an
-unfinished edit:
+Each needs the one before it. All absent (2026-12-21), owner not recorded.
 
-1. `<the capture exists and runs on a schedule>`
-2. `<its completion is observable — a marker written by the run itself, not
-   the absence of an error>`
-3. `<a restore has been performed from that capture into a scratch target,
-   with an integrity check on the restored state>`
-4. `<the whole reversal has been rehearsed end to end and the run recorded>`
-5. `<the retention and the acceptable loss window are decided, not inherited
-   from a default>`
-
-Until item 1 holds, the reversal this file promises does not exist, and every
-claim above that depends on it says so. Recorded this way the gap is a
-decision with an owner rather than an oversight.
+1. A decision on what "back" means here: a downgrade for installed copies, or
+   only stopping the offer of a bad release.
+2. A record, for each release, of the previous good version (the form is in
+   `release.md`).
+3. A trial on a test PC: install the new version, go back to the previous one,
+   and check that settings, the Open/Save dialogs and the shell setting work.
+4. The tested steps written here, with the time they took.
 
 ## Records
 
-### Rollback <date> — Path <A|B>
-- Trigger: `<what failed>` — reversal chosen over fix-forward because `<why>`
-- Units reverted: `<unit → artifact reference>`; units left: `<unit → reason>`
-- Approved by: `<human>` (Path B only)
+### Rollback <date>
+- Trigger: `<what failed>`; chosen over fixing forward because `<why>`
+- Release and channels affected: `<...>`
+- Approved by: `<person>`
 - Outcome: `<result>`
 
-<!-- Append per rollback. A rollback that was needed is telemetry for grill §12. -->
+<!-- Append per rollback. -->
