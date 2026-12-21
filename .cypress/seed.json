@@ -1,0 +1,12 @@
+{
+  "seed": "cypress",
+  "version": "12.0.0",
+  "installed_at": "2026-12-21T20:16:56Z",
+  "tools": "claude-code",
+  "legal_corpus": "no",
+  "legal_jurisdiction": "undecided",
+  "kernel_mode": "compose",
+  "agent_projections": [
+    {"tool": "claude-code", "path": ".claude/agents/{name}.md", "verbatim": true}
+  ]
+}

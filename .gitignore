@@ -10,3 +10,10 @@
 /macos/Sources/rf_macFFI/include/
 /crates/rf-mac/target/
 /.agent-screenshots/
+
+# CYPRESS growth scratch and backups
+.cypress/*
+!.cypress/seed.json
+!.cypress/coverage.json
+*.bak-*
+__pycache__/
