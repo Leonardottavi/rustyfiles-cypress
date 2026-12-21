@@ -37,6 +37,7 @@ load_when:
   - "addons.json, themes.json, add-on catalogue, theme catalogue"
   - "incident, bad release, users report a crash, log file, crash log, project script"
   - "build profile, static CRT, delay load, ARM64 build, how do I build, how do I run the tests"
+  - "source-index.py fails, code-anchor.py refuses, graph-lint.py crashes, graft-ready.py, UnicodeEncodeError, O_NOFOLLOW, PYTHONUTF8"
 est_tokens: 1050
 ---
 
@@ -88,7 +89,7 @@ both and `.github/`. A changed `theme.toml` needs its new SHA-256 in
 - `runbooks/verification.md`: load when choosing or running a gate
 - `runbooks/release.md`: load when publishing, tagging or signing
 - `runbooks/rollback.md`: load when a bad release or catalogue change is out
-- `runbooks/local-development.md`: load when building or trying the app locally
+- `runbooks/local-development.md`: load when building or trying the app locally, or when a CYPRESS script fails on Windows
 - `runbooks/operations.md`: load when asked what runs unattended, or where logs and state are
 - `runbooks/incident-response.md`: load when users are hurt by something already published
 - `tools/index.md`: load before writing a script: it lists the project's own

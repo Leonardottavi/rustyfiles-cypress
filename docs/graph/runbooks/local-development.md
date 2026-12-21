@@ -78,6 +78,32 @@ See `verification.md` for the gate commands.
   `build-rpm.sh`, on Linux.
 - Details: `subsystem.cross-platform`.
 
+## CYPRESS tools on Windows
+
+The scripts in `docs/graph/` come from the CYPRESS seed, version 12.0.0. These
+limits were seen on this Windows PC on 2026-12-21. Leave the placed scripts as
+they are: the fixes belong in the seed (`plans/harvest-candidates.md`).
+
+- **Text encoding.** Set `PYTHONUTF8=1` before running them. Without it,
+  `graph-lint.py --show` can stop with a `UnicodeEncodeError`.
+- **No source index.** `source-index.py` stops because Python on Windows has no
+  `os.O_NOFOLLOW`. Search the code instead.
+- **No code anchor.** `code-anchor.py --record` refuses for a related reason, so
+  a new session is not told which code changed since the graph was written.
+  Check a fact against the source before relying on it. The session ledger of
+  `.claude/route-hook.py` is off too.
+- **Short task lines.** The router needs two telling words, and `add` and `new`
+  do not count. "Add a new setting", "add a new dependency" and "add a theme"
+  load nothing. "Add a cargo dependency" works. Otherwise open `index.md`.
+- **Placing a corpus page.** From a seed checkout with Windows line endings, the
+  installer refuses a skill page ("no node frontmatter"), and after placing a
+  page it can leave invalid JSON in `.cypress/seed.json`. Install from a copy
+  with LF endings, made with `git archive`, and check that the file still parses.
+- **Readiness check.** The seed's `tools/graft-ready.py` compares line endings as
+  well as content. With a CRLF seed checkout, or CRLF working copies of
+  `graph-lint.py`, `grill-lint.py` and `spec-lint.py`, it reports differences
+  where the content is the same.
+
 ## Troubleshooting
 
 - A `--locked` command says the lock file must be updated: a dependency changed

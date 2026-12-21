@@ -13,7 +13,7 @@ ignores. What later work needs from them is written here with its source path.
 - Feature or goal: first knowledge graph (growth)
 - Date: 2026-12-21
 - Owner: the repository owner
-- Current phase: growth, validation and fixes (Phase 6)
+- Current phase: grown; first growth delivered 2026-12-21.
 - Design readiness: not applicable, no increment is approved
 - Related documentation: `docs/graph/index.md`, `docs/graph/sources/index.md`
 - Related specs: none exist, see `docs/graph/specs/index.md`
@@ -171,6 +171,7 @@ Ask the owner to approve increment 1 (§9), after growth validation closes.
 - 2026-12-21: Opened by growth. Evidence, gaps, 20 unreproduced findings, five owner or backlog questions, spec candidates (§16) and one proposed increment.
 - 2026-12-21: Growth's librarian pass added rows 26 to 41 of §12 from the correction log. Rows 36 and 41 correct rows 17, 11 and 12; the older rows stay as written.
 - 2026-12-21: Growth validation (Phase 6, fix round 1) added rows 42 to 45 of §12. Row 42 corrects row 31, row 43 corrects row 35, row 44 narrows row 27, and row 45 is a new gap. The older rows stay as written. The phase line in §0 was brought up to date.
+- 2026-12-21 first growth delivered: see `docs/graph/changelog.md`, "Delivery — First growth of the knowledge graph — 2026-12-21".
 
 ## 16. Spec candidates from growth
 

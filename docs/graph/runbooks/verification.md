@@ -90,6 +90,11 @@ They are not rows, because this PC cannot run them as they stand.
   `HKCU`, and some shell guard tests start processes and create events
   (`crates/rf-shellguard/tests/real_procs.rs`, `real_link.rs`,
   `real_escape.rs`).
+- One shell guard test writes a real key under `HKCU`, Explorer's own mark that
+  this session's start-up programs have run: `startup_mark_tests` in
+  `crates/rf-shellguard/src/win/procs.rs`. A signed-in session normally has the
+  mark already, and Windows drops it when the session ends. Only `test` runs
+  it; `test-main` leaves that crate out.
 - Do not run the `#[ignore]`d tests as a gate. Several switch the Wi-Fi off and
   on, use the real Recycle Bin or open windows; their reasons say "run by hand".
 - Speed tests depend on the machine. Run a failing one alone before believing

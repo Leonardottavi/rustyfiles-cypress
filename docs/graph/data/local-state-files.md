@@ -1,3 +1,9 @@
+---
+status: open
+status_date: 2026-12-21
+owner: project owner
+---
+
 # Local state files
 
 Owner: `subsystem.settings`. Practice for these files:

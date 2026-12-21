@@ -1,5 +1,5 @@
 ---
-grown: false                       # set true by grow Phase 6; adopted plants stay false
+grown: true                        # set true by grow Phase 6; adopted plants stay false
 plant:
   environment_class: real-production
   commit_attribution: none
@@ -17,13 +17,6 @@ here as reachable.
 -->
 
 # The map: open when the route fails or looks wrong
-
-<!-- pre-growth: grow removes this block -->
-**Not grown yet.** Start from the installed `EXPERT_SEED_INSTALL_PROMPT.md`
-(`/initialize` is only a tool adapter). `protocol.initialize` is the entry
-fork: `protocol.grow` when there is source to scout, `protocol.from-scratch`
-when the repository is empty.
-<!-- /pre-growth -->
 
 This is Tier 1, the only index, and the fallback map, not a first
 read. The first move routes the task line instead (the kernel's FIRST
