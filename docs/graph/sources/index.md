@@ -1,7 +1,7 @@
 # Sources index
 
 Every external source ingested by this project. Raw snapshots in
-`raw/` (when license allows — and when it does not, the normalized
+`raw/` (when license allows; when it does not, the normalized
 file's `raw:` line says so); normalized clean-markdown summaries in
 `normalized/`.
 

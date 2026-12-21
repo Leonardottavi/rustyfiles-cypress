@@ -24,7 +24,7 @@ load_when:
 est_tokens: 330
 ---
 
-# github-actions — when this expertise is in play
+# github-actions: when this expertise is in play
 
 ## In play for
 

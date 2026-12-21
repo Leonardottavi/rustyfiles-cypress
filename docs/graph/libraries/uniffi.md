@@ -47,14 +47,14 @@ There is no `uniffi.toml`.
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21 — listener methods return no `Result`:** the manual says an unexpected foreign error then
+- 2026-12-21, listener methods return no `Result`: the manual says an unexpected foreign error then
   panics Rust. `FerryListener` is called from Ferry's own threads.
-- **2026-12-21 — panics:** in an exported function that does not return `Result`, a Rust panic is a fatal
+- 2026-12-21, panics: in an exported function that does not return `Result`, a Rust panic is a fatal
   crash of the app; in a throwing one it is an opaque error.
-- **2026-12-21 — cancelling:** cancelling a Swift task does not cancel Rust work. Provide a cancel method.
-- **2026-12-21 — attribute spelling:** the code writes `with_foreign`; the retrieved manual shows
+- 2026-12-21, cancelling: cancelling a Swift task does not cancel Rust work. Provide a cancel method.
+- 2026-12-21, attribute spelling: the code writes `with_foreign`; the retrieved manual shows
   `export(foreign)`. Whether the older spelling is deprecated is not recorded.
-- **2026-12-21 — `#[cfg]`:** put it above a separate `#[uniffi::export]` block, never inside one.
+- 2026-12-21, `#[cfg]`: put it above a separate `#[uniffi::export]` block, never inside one.
 - Do not set `omit_checksums`: a binding and library from different builds would then go unnoticed.
 
 ## 6. Deprecations in this version
@@ -77,7 +77,7 @@ Since 0.32.0 `--config` expects a global config file. This project passes none.
 
 ## 9. Performance & cost notes
 
-Not recorded.
+Performance and cost are not recorded.
 
 ## 10. References
 
@@ -85,8 +85,8 @@ Not recorded.
 
 ## 11. Alternatives considered
 
-Not recorded.
+Alternatives are not recorded.
 
 ## 12. Changelog
 
-- 2026-12-21 — created from static reading; no build, no import smoke test.
+- 2026-12-21: created from static reading; no build, no import smoke test.

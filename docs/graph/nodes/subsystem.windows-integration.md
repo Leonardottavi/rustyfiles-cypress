@@ -97,9 +97,9 @@ All 2026-12-21, from static reading, not reproduced.
 
 ## Where the code is
 
-- `crates/rf-win/src/` — flat modules; larger features in folders (`dock/`, `desktop/`, `shellhost/`,
+- `crates/rf-win/src/`: flat modules; larger features in folders (`dock/`, `desktop/`, `shellhost/`,
   `trayhost/`, `winkey/`, `switcher/`, `startup/`, `cliphist/`, `snip/`, `search/`)
-- `crates/rf-win/examples/` — probes; several act on the real desktop, so read the header first
+- `crates/rf-win/examples/`: probes; several act on the real desktop, so read the header first
 - `crates/rf-startup/src/`, `crates/rf-glass/src/`
 
 ## Leaves

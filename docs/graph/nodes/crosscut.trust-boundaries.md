@@ -26,7 +26,7 @@ artifacts:
   - legal/user-data-transmission.md
 load_when:
   - "security review, threat model, trust boundary"
-  - "privacy, telemetry, PRIVACY.md, outbound request, user data sent"
+  - "privacy policy, privacy page, telemetry, PRIVACY.md, outbound request, user data sent"
   - "administrator rights, elevation, UAC, named pipe security"
   - "is this download verified, SHA-256, bad checksum, signature, code signing"
   - "pairing, trusted device, host key, peer certificate"
@@ -58,7 +58,8 @@ check at each line. A change under the paths in `load_when` takes the security p
 | Helper binary | programs that can write the app folder | the task runs only the Program Files copy; the client accepts only that image | `lib.rs:1-15`, `win.rs` `server_image` |
 | Dialog pick pipe | other programs of the user | random name, first instance, no remote clients, client image must be our exe | `crates/rf-dialog/src/ipc.rs:219-279` |
 | Dialog DLL in host apps | the host and other injected code | wraps the real dialog; lists of programs it leaves alone | `crates/rf-dialog/src/lib.rs` |
-| Instance pipe | other programs | first instance, no remote clients, 64 KiB messages; default DACL | `crates/rf-win/src/single_instance.rs:432` |
+| Launch (hand-over) pipe | other accounts and programs | no remote clients, 64 KiB messages; the sender checks that the server is this account; default DACL, first instance not claimed | `crates/rf-win/src/handover.rs:403-420`, `:509` |
+| Dock, DirectLook and search pipes | other accounts and programs | first instance, no remote clients, 64 KiB messages; the same check by the sender; default DACL | `crates/rf-win/src/single_instance.rs:209`, `:432` |
 | State pipe | other users | off by default; DACL user + SYSTEM + Administrators | `crates/rf-win/src/statepipe.rs:35` |
 | Winlogon `Shell` value | a broken or hostile shell host | guard with Safe Mode, Shift, chord and crash-loop exits | `crates/rf-shellguard/src/machine.rs` |
 | App update | the network | TLS with the Windows certificate store; Velopack checksums | `vendor/velopack/src/`, `installer.rs` |

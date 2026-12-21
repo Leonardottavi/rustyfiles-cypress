@@ -26,8 +26,9 @@ state machine that brings Explorer back when the shell host fails.
 
 ## Consequences
 
-- The rules (`machine.rs`) are tested through fakes. The real Windows parts in `win/` are compiled but not
-  exercised by tests, and their headers say so.
+- The rules (`machine.rs`) are tested through fakes. Three test files run parts of `win/` against harmless child
+  processes and events of their own: `tests/real_procs.rs`, `real_escape.rs` and `real_link.rs`. The parts that
+  change Windows, such as the registry delete, the hotkey and the taskbar, are compiled and not run by a test.
 - Dependencies stay at std and `windows`; `unwrap` is refused by a lint.
 - The guard must keep working with an older or newer host, because the two meet through events, exit
   codes and a state file.

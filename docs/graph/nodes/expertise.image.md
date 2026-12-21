@@ -25,7 +25,7 @@ load_when:
 est_tokens: 270
 ---
 
-# image — when this expertise is in play
+# image: when this expertise is in play
 
 ## In play for
 

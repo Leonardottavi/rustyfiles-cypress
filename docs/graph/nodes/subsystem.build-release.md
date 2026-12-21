@@ -32,10 +32,10 @@ artifacts:
   - libraries/index.md
 load_when:
   - "editing Cargo.toml, Cargo.lock, deny.toml, .cargo/**, vendor/**, .github/**, packaging/**, scripts/**, .signpath/**"
-  - "release, publish a release, publish a version, tag, CI workflow, code signing, SignPath, winget, installer package"
-  - "add a dependency, bump a dependency, lockfile, cargo deny, licence policy, vendored crate"
+  - "release, publish a release, publish a version, tag, CI workflow, code signing, SignPath, winget, installer package, fix the installer, installer bug"
+  - "cargo dependency, crate dependency, dependency version, bump a dependency, lockfile, cargo deny, licence policy, vendored crate"
   - "addons.json, themes.json, add-on catalogue, theme catalogue"
-  - "incident, bad release, users report a crash, where are the logs, project script"
+  - "incident, bad release, users report a crash, log file, crash log, project script"
   - "build profile, static CRT, delay load, ARM64 build, how do I build, how do I run the tests"
 est_tokens: 1050
 ---
@@ -104,8 +104,9 @@ From static reading on 2026-12-21, not reproduced:
 - Signing is skipped without an error when its token or policy is missing.
   Whether releases are signed today is not recorded; the README says the
   installer is not (`README.md:457`).
-- The x64 CI release build covers `rf-app` and `rf-dialog` only; the other three
-  shipped crates first build for x64 in release mode at release time.
+- The x64 CI release build covers `rf-app` and `rf-dialog` only. `cache.yml` adds
+  `rf-shellguard` and `rf-elevate`, on `main` and only when its cache misses. So
+  `rf-launcher` first builds for x64 in release mode at release time.
 - `release.yml` gives `contents: write` to every job. `sign-test.yml` uses
   movable action refs beside a secret.
 - The `vpk` tool, the `velopack` pin and `vendor/velopack` must move together.

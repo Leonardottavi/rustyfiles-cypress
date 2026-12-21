@@ -35,7 +35,7 @@ load_when:
 est_tokens: 1000
 ---
 
-# rust — when this expertise is in play
+# rust: when this expertise is in play
 
 ## In play for
 
@@ -53,16 +53,16 @@ dialog DLL, the guard, the elevated helper, the shared cores, and the macOS brid
 
 ## Composition
 
-- `expertise.gpui` — when the task reaches a window, view, entity or component.
-- `expertise.windows-rs` — when it calls Win32, COM or WinRT.
-- `expertise.uniffi` — when it changes what `rf-mac` exposes to Swift.
-- `expertise.velopack` — when it reaches update or install hooks.
-- `expertise.ureq` — when it makes an HTTP request.
-- `expertise.quinn`, `expertise.rustls`, `expertise.mdns-sd` — when it reaches Ferry's transport,
+- `expertise.gpui`: when the task reaches a window, view, entity or component.
+- `expertise.windows-rs`: when it calls Win32, COM or WinRT.
+- `expertise.uniffi`: when it changes what `rf-mac` exposes to Swift.
+- `expertise.velopack`: when it reaches update or install hooks.
+- `expertise.ureq`: when it makes an HTTP request.
+- `expertise.quinn`, `expertise.rustls`, `expertise.mdns-sd`: when it reaches Ferry's transport,
   certificates or discovery.
-- `expertise.russh` — when it reaches SFTP.
-- `expertise.filmcraft`, `expertise.image` — when it decodes video, audio or pictures.
-- `expertise.zip`, `expertise.sevenz-rust2` — when it reads or writes archives.
+- `expertise.russh`: when it reaches SFTP.
+- `expertise.filmcraft`, `expertise.image`: when it decodes video, audio or pictures.
+- `expertise.zip`, `expertise.sevenz-rust2`: when it reads or writes archives.
 
 ## Testing idiom
 

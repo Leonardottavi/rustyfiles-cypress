@@ -1,6 +1,6 @@
 ---
 status: accepted
-status_date: 2026-11-18
+status_date: 2026-11-08
 ---
 
 # ADR-0007: dialog-dll-per-user-copy
@@ -11,13 +11,17 @@ See frontmatter. Decided upstream; recorded from source on 2026-12-21, not yet r
 
 ## Date
 
-2026-11-18 (commit `315d4e07`); the dialog itself 2026-11-08 (`17060e16`)
+2026-11-08 (commit `fd7c02be`, the copy per build); the dialog itself the same day (`17060e16`)
 
 ## Context
 
 Other programs' Open and Save dialogs can open in rustyfiles through a DLL that those programs load and
-keep loaded. An update cannot replace a folder that holds a loaded DLL. When a registration pointed at a
-missing DLL, the dialogs of every program failed (issue 82).
+keep loaded. An update cannot replace a folder that holds a loaded DLL, so with the installer came a copy for
+each build outside the install folder (`fd7c02be`).
+
+On 2026-11-18 `315d4e07` repaired a fault in that scheme: builds deleted each other's copies, the registered one
+included, and every program's file dialog failed (issue 82). The registered copy is no longer deleted, and copying,
+registering and cleaning up run under one lock.
 
 ## Decision
 

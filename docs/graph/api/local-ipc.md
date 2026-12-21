@@ -6,7 +6,7 @@ Read from source on 2026-12-21, not exercised. The security reasoning belongs to
 
 | Channel | Ends | Shape | Source |
 |---|---|---|---|
-| instance pipe `\\.\pipe\{app}-{user}{suffix}{session}` | second start → running app | one message, at most 64 KiB; replies `q`, `ok`, `leaving`, `failed` | `rf-win/src/single_instance.rs:41`, `handover.rs:14-25` |
+| instance pipe `\\.\pipe\{app}-{user}{suffix}{session}` | second start → running app | one message, at most 64 KiB; replies `q`, `ok`, `leaving`, `failed` | served by `rf-win/src/handover.rs:403`, protocol `:14-25`; name `single_instance.rs:41` |
 | search pipe `<instance>-search` | Dock → app; the reply returns on the Dock's control pipe | tab-separated line, `\x01qs-files` and `\x01qs-files-reply` | `rf-app/src/search_pipe.rs:1-20` |
 | state pipe `rustyfiles-state-{user}-{session}` | app → user's scripts | JSON `{"version":1,"windows":[...]}`; off by default | `rf-win/src/statepipe.rs:31`, `rf-app/src/state_api.rs` |
 | DirectLook pipe | app → preview process | one message per line | `rf-app/src/look/ipc.rs` |

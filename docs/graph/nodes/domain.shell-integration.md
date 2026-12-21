@@ -68,7 +68,10 @@ standing in for an Open/Save dialog.
 **Rules that bind every level.**
 - Per user, no administrator rights. So programs running as administrator, and 32-bit programs, keep
   Windows' own dialog (`dialog_reg.rs:1-4`).
-- Off by default, and turning a switch off undoes it.
+- Off until the user says yes, and turning a switch off undoes it. A new install asks once, at its first start,
+  whether folders open in rustyfiles, with the Open/Save dialogs as a tick that is normally set. It does not ask
+  in a portable copy, in the Store edition, or when another file manager already opens folders
+  (`rf-app/src/installer.rs:97-102`, `:783-861`).
 - Undo removes only what names us: a shell or verb the user set another way is left alone
   (`shell_switch.rs` `set`, `rf-launcher/src/open.rs` `ours`).
 - A registration must never point at a missing file (issue 82: other programs' dialogs failed).

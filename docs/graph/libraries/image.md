@@ -43,18 +43,18 @@ codecs::{png, jpeg, webp, bmp, tiff, gif, qoi}::*Encoder; imageops::resize
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21, panics:** upstream lists "many decoders will panic on malicious input" as a known issue. Under the release profile's
+- 2026-12-21, panics: upstream lists "many decoders will panic on malicious input" as a known issue. Under the release profile's
   `panic = "abort"`, `catch_unwind` cannot save the process.
-- **2026-12-21, direct decoders without limits:** `crates/rf-app/src/dock/start_button.rs` `decode_raster_custom_icon` builds GIF, WebP
+- 2026-12-21, direct decoders without limits: `crates/rf-app/src/dock/start_button.rs` `decode_raster_custom_icon` builds GIF, WebP
   and PNG decoders with no `set_limits`; only the frame count is capped. The file is one the user picks (static reading, not
   reproduced).
-- **2026-12-21, best effort:** `max_alloc` (512 MiB by default) may be ignored by some decoders; width and height limits are strict.
-- **2026-12-21, AVIF:** the `avif` feature only encodes. Decoding needs `avif-native`, which is not enabled.
-- **2026-12-21, orientation:** `decode()` does not apply EXIF orientation; `look/decode.rs` does it itself.
+- 2026-12-21, best effort: `max_alloc` (512 MiB by default) may be ignored by some decoders; width and height limits are strict.
+- 2026-12-21, AVIF: the `avif` feature only encodes. Decoding needs `avif-native`, which is not enabled.
+- 2026-12-21, orientation: `decode()` does not apply EXIF orientation; `look/decode.rs` does it itself.
 
 ## 6. Deprecations in this version
 
-Not recorded.
+Deprecations are not recorded.
 
 ## 7. Security
 
@@ -64,11 +64,11 @@ Not recorded.
 
 ## 8. Upgrade path
 
-Not recorded.
+Not recorded for this pin.
 
 ## 9. Performance & cost notes
 
-Not recorded.
+Performance and cost are not recorded.
 
 ## 10. References
 
@@ -81,7 +81,7 @@ Retrieval records: [sources/index.md](../sources/index.md).
 
 ## 11. Alternatives considered
 
-Not recorded.
+Alternatives are not recorded.
 
 ## 12. Changelog
 

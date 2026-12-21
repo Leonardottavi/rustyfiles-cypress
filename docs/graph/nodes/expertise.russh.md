@@ -22,7 +22,7 @@ load_when:
 est_tokens: 310
 ---
 
-# russh — when this expertise is in play
+# russh: when this expertise is in play
 
 ## In play for
 

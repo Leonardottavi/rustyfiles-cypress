@@ -51,7 +51,7 @@ gate() {
 
 ### The rows
 
-Every project gate is `discovered, not executed` (2026-12-21): no pass is
+Every project gate but `worth-check` is `discovered, not executed` (2026-12-21): no pass is
 claimed. Every package a row names exists in the tree. "This PC" is the
 Windows machine the growth ran on.
 
@@ -62,10 +62,10 @@ Windows machine the growth ran on.
 | `build-x64` | `gate build-x64 cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard -p rf-elevate -p rf-launcher` | exit 0, no `error` line; log `target/gates/build-x64.log`; `slow`. The release build, `.github/workflows/release.yml:59`. CI builds only `rf-app` and `rf-dialog`, without `--locked` (`ci.yml:42`) | not recorded |
 | `build-arm64` | `gate build-arm64 cargo build --release --locked --target aarch64-pc-windows-msvc -p rf-app -p rf-dialog -p rf-shellguard -p rf-elevate -p rf-launcher` | exit 0; log `target/gates/build-arm64.log`; `slow`. From `ci.yml:58`. Needs the Rust target and clang (for `ring`); this PC has no such target installed, and clang was found neither on the PATH nor in `C:\Program Files\LLVM` | not recorded |
 | `linux-check` | `gate linux-check cargo check --locked -p rf-linux --target x86_64-unknown-linux-gnu` | exit 0; log `target/gates/linux-check.log`; `slow`. From `ci.yml:81`, on Ubuntu. The Rust target is installed on this PC; whether the check works from Windows is not recorded | not recorded |
-| `deny` | `gate deny cargo deny check advisories licenses sources bans` | exit 0; duplicate versions are warnings only; log `target/gates/deny.log`. From `ci.yml:108-117`, rules in `deny.toml`. `cargo-deny` is not installed on this PC, and the check needs the network | not recorded |
+| `deny` | `gate deny cargo deny check advisories licenses sources bans` | exit 0; duplicate versions are warnings only; log `target/gates/deny.log`. From `ci.yml:108-114`, rules in `deny.toml`. `cargo-deny` is not installed on this PC, and the check needs the network | not recorded |
 | `i18n-source` | `gate i18n-source python scripts/i18n_source.py --check` | exit 0: `_source.json` holds every interface text; exit 1 when it is behind; changes nothing; log `target/gates/i18n-source.log`. From the script's header; not a CI step | not recorded |
 | `i18n-check` | `gate i18n-check python scripts/i18n_check.py` | exit 0: no missing, unknown or empty text and no changed placeholder in any locale; log `target/gates/i18n-check.log`. From the script's header; not a CI step. Missing texts are the maintainer's work (`AGENTS.md`, "Interface texts") | not recorded |
-| `worth-check` | `python3 docs/graph/worth-check.py` | exit 0: no newly written test only reads back a literal its change adds; a flagged test is kept with a `worth-check: keep — <reason>` line above it or was recorded in `docs/graph/worth-baseline.txt`. Until `TEST_GLOBS` in `docs/graph/spec-lint.py` names the test layout (`grow.gate.spec-wired`) it prints that it is not configured and exits 0 | not recorded |
+| `worth-check` | `python3 docs/graph/worth-check.py` | **absent for Rust**, so its green says nothing here. The tool reads Python, TypeScript and JavaScript; on 2026-12-21 it exited 0 with `0 files read, 57 not checked (languages: rust)`. A reviewer judges by hand whether a new Rust test only reads back a literal. For a language it reads: exit 0, and a flagged test is kept with a `worth-check: keep — <reason>` line above it or was recorded in `docs/graph/worth-baseline.txt` | not recorded |
 
 `Trusted since` is the date this gate was last shown to fail for the reason
 it claims to guard against. A gate with no such date has authorized nothing,

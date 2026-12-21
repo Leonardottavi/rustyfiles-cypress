@@ -23,7 +23,7 @@ load_when:
 est_tokens: 560
 ---
 
-# gpui — when this expertise is in play
+# gpui: when this expertise is in play
 
 ## In play for
 

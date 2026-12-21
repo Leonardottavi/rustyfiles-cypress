@@ -48,20 +48,20 @@ PROGRESS_PREPARING (-1)   # local addition
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21, version pair:** moving the crate means moving `vendor/velopack`, the `=` pin and the `vpk` version together.
-- **2026-12-21, stub replacement:** `--signTemplate` is used to swap Velopack's stub for `rf-launcher` (`scripts/vpk-sign.ps1`). It
+- 2026-12-21, version pair: moving the crate means moving `vendor/velopack`, the `=` pin and the `vpk` version together.
+- 2026-12-21, stub replacement: `--signTemplate` is used to swap Velopack's stub for `rf-launcher` (`scripts/vpk-sign.ps1`). It
   depends on `vpk` calling the template for the stub; re-check on any `vpk` bump. The release fails if the stub ships.
-- **2026-12-21, release window:** the GitHub source reads the 10 newest releases and drops pre-releases afterwards. Ten newer betas
+- 2026-12-21, release window: the GitHub source reads the 10 newest releases and drops pre-releases afterwards. Ten newer betas
   could hide a stable release (inference, not reproduced).
-- **2026-12-21, macOS check:** `update_check` in `updates.rs` has no outer time limit like the Windows one, and the download agent sets
+- 2026-12-21, macOS check: `update_check` in `updates.rs` has no outer time limit like the Windows one, and the download agent sets
   none (static reading, not reproduced).
-- **2026-12-21, install folder:** `current\` is replaced whole at each update; keep no settings or logs there.
-- **2026-12-21, hooks:** no UI in a hook; install and uninstall hooks are killed after 30 s, updated and obsolete after 15 s.
-- **2026-12-21, vendor tests:** `vendor/velopack` is outside the workspace, so `cargo test --workspace` does not run its tests.
+- 2026-12-21, install folder: `current\` is replaced whole at each update; keep no settings or logs there.
+- 2026-12-21, hooks: no UI in a hook; install and uninstall hooks are killed after 30 s, updated and obsolete after 15 s.
+- 2026-12-21, vendor tests: `vendor/velopack` is outside the workspace, so `cargo test --workspace` does not run its tests.
 
 ## 6. Deprecations in this version
 
-Not recorded.
+Deprecations are not recorded.
 
 ## 7. Security
 
@@ -94,7 +94,7 @@ Retrieval records: [sources/index.md](../sources/index.md).
 
 ## 11. Alternatives considered
 
-Not recorded.
+Alternatives are not recorded.
 
 ## 12. Changelog
 

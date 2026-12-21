@@ -82,5 +82,6 @@ See `verification.md` for the gate commands.
 
 - A `--locked` command says the lock file must be updated: a dependency changed
   without its `Cargo.lock`. Commit the lock with the change (`AGENTS.md`).
-- A new text shows in English in every language: `_source.json` is behind. Run
-  the `i18n-source` gate.
+- A new text shows in English in every language: `_source.json` is behind. The
+  `i18n-source` gate confirms it and changes nothing. The update is the
+  maintainer's (`subsystem.interface-texts`).

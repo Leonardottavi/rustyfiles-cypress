@@ -21,6 +21,7 @@ artifacts:
 load_when:
   - "change a window, a view, a menu or a dialog"
   - "settings page layout, settings row"
+  - "theme file, theme colours, custom theme, built-in theme"
   - "theme, palette, Mica, Acrylic, glass, dark, black"
   - "mirrored layout, right to left"
   - "file list, folder view, tabs, sidebar tree, address bar, preview pane"

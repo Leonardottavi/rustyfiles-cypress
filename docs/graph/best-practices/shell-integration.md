@@ -31,7 +31,7 @@ and on [replacing parts of the shell](../sources/normalized/shell-integration-re
 | 3 | Measured: undo and recycle flags are set explicitly. Recycling uses `FOF_NOCONFIRMATION`, so the app asks its own questions first | `fileops.rs:157,276`, `recycle_asking` |
 | 4 | Partly: the DLL wraps the real dialog and falls back to it; programs known to break are on a list. Interfaces were not compared one by one | `crates/rf-dialog/src/lib.rs` |
 | 5 | Meets for folders: static verbs. The dialog needs a DLL by its nature | `default_fm.rs` |
-| 6 | Mostly: off by default, a switch for each, archives are only offered. While its switch is on, the program points its own registrations at the current build | `default_fm.rs` `register_app`, `dialog_reg.rs` `point_to`, `heal` |
+| 6 | Mostly: off until the user agrees, in Settings or in the question at the first start (`domain.shell-integration`), a switch for each, archives are only offered. While its switch is on, the program points its own registrations at the current build | `default_fm.rs` `register_app`, `dialog_reg.rs` `point_to`, `heal` |
 | 7 | Partly: another program's `Directory` and `Drive` handlers are saved and given back if it still exists. `Folder` verbs and the Win+E class are removed, not restored. `enable` writes the dialog classes without saving a per-user value that was there | `default_fm_undo.rs` `give_back_folders`, `disable`; `dialog_reg.rs` `disable` |
 | 8 | Departs, see below | `shell_switch.rs`, `crates/rf-shellguard` |
 | 9 | Measured in part: the key layer's callback may not lock, allocate or log, and a watchdog installs a lost hook again; the guard's hook passes events on | `winkey/layer.rs:4-7`, `winkey/service.rs:95-130`, `rf-shellguard/src/win/hotkey.rs:75` |

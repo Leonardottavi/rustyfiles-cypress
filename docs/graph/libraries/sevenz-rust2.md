@@ -41,16 +41,16 @@ EncoderConfiguration, EncoderMethod, encoder_options::*; Error::{PasswordRequire
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21, codecs:** BZip2, PPMd, Deflate and Zstandard 7z archives should fail in this crate with these features (inference, not
+- 2026-12-21, codecs: BZip2, PPMd, Deflate and Zstandard 7z archives should fail in this crate with these features (inference, not
   tested). A user sees that only if `rarchive` also declines the archive; its method list is not recorded.
-- **2026-12-21, later hardening is absent:** output bounded by declared size and checksum fixes (0.25.0), header and dictionary memory
+- 2026-12-21, later hardening is absent: output bounded by declared size and checksum fixes (0.25.0), header and dictionary memory
   bounds (0.28.0). `rf_archive` covers names, links and total bytes when a limit is set; checksums and decoder memory are not
   covered there as far as was read.
-- **2026-12-21, solid blocks:** reading one entry decodes everything before it in its block.
+- 2026-12-21, solid blocks: reading one entry decodes everything before it in its block.
 
 ## 6. Deprecations in this version
 
-Not recorded.
+Deprecations are not recorded.
 
 ## 7. Security
 
@@ -65,7 +65,7 @@ Not recorded.
 
 ## 9. Performance & cost notes
 
-Not recorded.
+Performance and cost are not recorded.
 
 ## 10. References
 
@@ -78,7 +78,7 @@ Retrieval records: [sources/index.md](../sources/index.md).
 
 ## 11. Alternatives considered
 
-Not recorded.
+Alternatives are not recorded.
 
 ## 12. Changelog
 

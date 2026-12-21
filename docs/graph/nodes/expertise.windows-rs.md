@@ -21,7 +21,7 @@ load_when:
 est_tokens: 520
 ---
 
-# windows-rs — when this expertise is in play
+# windows-rs: when this expertise is in play
 
 ## In play for
 

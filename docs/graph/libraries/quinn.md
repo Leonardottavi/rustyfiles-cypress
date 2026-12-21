@@ -44,17 +44,17 @@ TransportConfig, ServerConfig::with_crypto, ClientConfig::new, crypto::rustls::{
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21, end of stream is not success:** dropping a `SendStream` finishes it. The project relies on the control-stream outcome
+- 2026-12-21, end of stream is not success: dropping a `SendStream` finishes it. The project relies on the control-stream outcome
   and the BLAKE3 hash, not on stream end; keep it so.
-- **2026-12-21, cancel safety:** `write_all` may have written part of the buffer when its future is dropped.
-- **2026-12-21, IPv4 only:** the endpoint binds `0.0.0.0` (`lib.rs:198`), while mDNS may return IPv6 addresses. Whether IPv6 peers are
+- 2026-12-21, cancel safety: `write_all` may have written part of the buffer when its future is dropped.
+- 2026-12-21, IPv4 only: the endpoint binds `0.0.0.0` (`lib.rs:198`), while mDNS may return IPv6 addresses. Whether IPv6 peers are
   meant to work is not recorded.
-- **2026-12-21, frame size:** control frames may be up to 64 MiB, the hello included, which arrives before trust. `read_frame` in
+- 2026-12-21, frame size: control frames may be up to 64 MiB, the hello included, which arrives before trust. `read_frame` in
   `proto.rs` grows its buffer only with what arrives; keep that when changing it.
 
 ## 6. Deprecations in this version
 
-Not recorded.
+Deprecations are not recorded.
 
 ## 7. Security
 
@@ -66,7 +66,7 @@ Not recorded.
 
 ## 8. Upgrade path
 
-Not recorded.
+Not recorded for this pin.
 
 ## 9. Performance & cost notes
 
@@ -83,7 +83,7 @@ Retrieval records: [sources/index.md](../sources/index.md).
 
 ## 11. Alternatives considered
 
-Not recorded.
+Alternatives are not recorded.
 
 ## 12. Changelog
 

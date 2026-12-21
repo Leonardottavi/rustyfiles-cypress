@@ -50,16 +50,16 @@ The script builds `rf-mac`, generates the bindings, runs `swift build`, then bun
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21 — language mode:** the compiler does not enforce Swift 6 data-race errors here.
-- **2026-12-21 — generated files:** `Sources/RustyFiles/Generated/` and `rf_macFFI/include/` are
+- 2026-12-21, language mode: the compiler does not enforce Swift 6 data-race errors here.
+- 2026-12-21, generated files: `Sources/RustyFiles/Generated/` and `rf_macFFI/include/` are
   git-ignored. A fresh clone does not compile with `swift build` until `macos/build.sh` has made them.
-- **2026-12-21 — no CI:** no workflow has a macOS job.
-- **2026-12-21 — translations:** `macos/tools/l10n.py` keeps a hand list of integer interpolations; one
+- 2026-12-21, no CI: no workflow has a macOS job.
+- 2026-12-21, translations: `macos/tools/l10n.py` keeps a hand list of integer interpolations; one
   that is missing gets the wrong key and loses its translation.
 
 ## 6. Deprecations in this version
 
-Not recorded.
+Deprecations are not recorded.
 
 ## 7. Security
 
@@ -74,7 +74,7 @@ Moving the package to the Swift 6 language mode turns the unchecked concurrency 
 
 ## 9. Performance & cost notes
 
-Not recorded.
+Performance and cost are not recorded.
 
 ## 10. References
 
@@ -83,8 +83,8 @@ Not recorded.
 
 ## 11. Alternatives considered
 
-Not recorded.
+Alternatives are not recorded.
 
 ## 12. Changelog
 
-- 2026-12-21 — created from static reading; no build, no import smoke test.
+- 2026-12-21: created from static reading; no build, no import smoke test.

@@ -55,7 +55,9 @@ promise is not kept. A change under the paths in `load_when` takes the security 
 | A cross-volume move deletes a source file only after its copy checks out; the default check compares metadata, not content | `crates/rf-win/src/fastcopy.rs:1009` `check` |
 | Replace copies to a temporary name and swaps at the end, so a failed or cancelled copy keeps the old file | `fastcopy.rs` |
 | The copy plan is on disk before the first byte; an interrupted copy resumes and re-checks finished files | `journal.rs`, `fastcopy.rs` `interrupted`, `resume` |
-| A move from FTP or a device deletes sources only after everything arrived | `crates/rf-app/src/status_center.rs:1164` |
+| A move onto an FTP or SFTP server deletes the local items only after all chosen ones are up; skipped ones stay | `crates/rf-app/src/status_center.rs:1184-1217` |
+| A move from a server deletes there, after the paste, each item that came down whole. An item with a part left out stays, and does not hold back the others | `crates/rf-app/src/shell_view.rs:175-240` |
+| A move from a phone or other device deletes there only once the paste has moved every copy away | `shell_view.rs:49-97`, `delete_once_moved` |
 | Permanent delete removes a link or junction, never its target | `fastdelete.rs` |
 | A delete to the bin never becomes permanent without a question | `fileops.rs` `recycle_asking` (issue 3806) |
 | "No" to an engine question is final and is not retried | `fileops.rs` `quietly` (issue 2832) |

@@ -48,6 +48,19 @@ it here, one home per fact.
   model class and effort.
 - `changelog.md`: meaningful project changes.
 
+## In this project
+
+The graph describes rustyfiles, a file manager for Windows with macOS and Linux work in the tree. It was first grown
+on 2026-12-21, by reading the source; nothing was built or run for it.
+
+- `specs/` holds no spec yet, and `tools/` lists the project's own scripts without a card of its own for each.
+- `prompts/` and `evaluations/` hold only a README: the product has no AI feature.
+- `legal/` has a scope page and one leaf, and no legal corpus, by the owner's choice.
+- `models.md` has no model map, by the owner's choice.
+- Findings and open questions are in `plans/grill.md` §12.
+- `AGENTS.md` keeps plans, notes and tool settings out of upstream pull requests. Whether this folder may ever go
+  upstream is an open owner decision (`plans/grill.md` §12, row 21).
+
 ## Conventions
 
 - Section numbers in `grill.md` and spec files are stable because agents
@@ -64,17 +77,17 @@ it here, one home per fact.
 
 Use the protocols. All destinations below are relative to this graph:
 
-- `specify` → `specs/`
-- `grill` → `plans/grill.md`
-- `ingest-library` → `libraries/` + `sources/`
-- `canonize` close-out → `tools/` (docs-librarian cards +
+- `specify`: `specs/`
+- `grill`: `plans/grill.md`
+- `ingest-library`: `libraries/` + `sources/`
+- `canonize` close-out: `tools/` (docs-librarian cards +
   `tools/index.md`); the `toolcraft` doctrine runs inside that close-out
-- Architect → `decisions/` (ADRs)
-- Product → `product/`
-- Ui-ux-designer → `design/`
-- Tester → `evaluations/`, `runbooks/verification.md`
-- Reliability → `runbooks/`
-- Security → `decisions/` (threat models), `runbooks/incident-response.md`
+- Architect: `decisions/` (ADRs)
+- Product: `product/`
+- Ui-ux-designer: `design/`
+- Tester: `evaluations/`, `runbooks/verification.md`
+- Reliability: `runbooks/`
+- Security: `decisions/` (threat models), `runbooks/incident-response.md`
 
 After adding a leaf, connect it from the owning node with an
 `artifacts:` edge (or `libraries:` for a dependency wiki page), and

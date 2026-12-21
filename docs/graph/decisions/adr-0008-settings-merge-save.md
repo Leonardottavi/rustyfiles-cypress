@@ -25,7 +25,8 @@ by all processes.
 
 ## Consequences
 
-- Keys an older build does not know survive its saves, so going back a version loses no settings.
+- Keys an older build does not know survive its saves. The exception for theme appearance is in
+  `subsystem.settings`, "Sharp edges"; what else going back a version means is in `runbooks/rollback.md`.
 - A key removed from the code stays in users' files.
 - Two processes that change the same key still end with the later one.
 - The lock is given up after a wait, so a stuck process cannot block saving; that case can lose a change.

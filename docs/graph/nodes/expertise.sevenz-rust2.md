@@ -23,7 +23,7 @@ load_when:
 est_tokens: 260
 ---
 
-# sevenz-rust2 — when this expertise is in play
+# sevenz-rust2: when this expertise is in play
 
 ## In play for
 

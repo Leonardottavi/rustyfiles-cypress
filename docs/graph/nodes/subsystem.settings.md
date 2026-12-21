@@ -19,8 +19,10 @@ artifacts:
   - data/local-state-files.md
 load_when:
   - "rf-settings"
-  - "setting, program setting, new setting, toggle setting, app setting, settings switch, option in settings"
+  - "setting, program setting, toggle setting, app setting, settings switch, option in settings"
+  - "setting for the dock, dock setting, setting for DirectLook"
   - "settings page, settings row, settings reset, settings export"
+  - "settings stored, settings saved, settings location, settings database"
   - "settings file, settings migration, settings merge, default value of a setting, where does this setting come from"
 est_tokens: 650
 ---
@@ -60,8 +62,9 @@ Only a TOML syntax error sets the file aside. One-time changes of old values are
 From static reading on 2026-12-21, not reproduced.
 
 - A default-valued key may be left out of the file, and the merge reads a vanished key as a removal.
-- Appearance values refuse unknown fields (`appearance.rs:10`) while `Settings` ignores them: an older
-  build rejects a theme bundle with a new key.
+- `Appearance` refuses unknown fields (`appearance.rs:10`) while `Settings` ignores them. An older build
+  rejects a theme bundle with a new key, and reads a saved `before_bundle` that has one as unset. The value
+  stays in the file unless that build changes it (from the merge rule, not tried).
 - On Linux this crate sees `rf-linux` under the name `rf_win` (`src/lib.rs:5`).
 
 ## Where the code is

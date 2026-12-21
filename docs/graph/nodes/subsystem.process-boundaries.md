@@ -70,7 +70,8 @@ fault is costly.
 - The security rules are in `crosscut.trust-boundaries`.
 
 **Shell guard.**
-- `machine` is a pure state machine. Only `win/` changes Windows. Tests and `--dry-run` use `fakes`.
+- `machine` is a pure state machine, tested through `fakes`. Only `win/` changes Windows. Its processes, escape
+  event and host link are tested for real, on harmless children and events (`tests/real_*.rs`).
 - It deletes the `Shell` value and never writes it.
 - An unknown argument is ignored, not fatal: Winlogon must not be left without a shell.
 - Crash loop: 3 crashes in 60 s, 2 under 3 s each, or 6 in 10 min bring Explorer back
@@ -92,8 +93,9 @@ All 2026-12-21, from static reading, not reproduced.
   client (`win.rs:920-943`).
 - The guard's `lib.rs` and `Cargo.toml` say the `Shell` value will point at it "one day". The Settings
   switch writes it now (`crates/rf-win/src/shell_switch.rs:58`).
-- `win/` files in the guard are marked "NOT RUN by the author". Never run them in a test or a build
-  session; use `--check`, `--dry-run` or `--test-shell`.
+- Most `win/` files in the guard are marked "NOT RUN by the author"; for the parts the `real_*.rs` tests cover
+  that is out of date. Never run the rest (registry, hotkey, taskbar, work area, starting Explorer) in a test or
+  a build session; use `--check`, `--dry-run` or `--test-shell`.
 - `cargo test -p rf-app -p rf-win -p rf-core` skips all four crates.
 
 ## Where the code is

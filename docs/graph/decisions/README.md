@@ -27,7 +27,7 @@ by hand; a hand-edited status here is a second home and will drift.
 | [0004](adr-0004-own-launcher.md) | own-launcher | accepted | 2026-12-08 |
 | [0005](adr-0005-one-elevated-helper.md) | one-elevated-helper | accepted | 2026-12-05 |
 | [0006](adr-0006-shell-guard-program.md) | shell-guard-program | accepted | 2026-11-12 |
-| [0007](adr-0007-dialog-dll-per-user-copy.md) | dialog-dll-per-user-copy | accepted | 2026-11-18 |
+| [0007](adr-0007-dialog-dll-per-user-copy.md) | dialog-dll-per-user-copy | accepted | 2026-11-08 |
 | [0008](adr-0008-settings-merge-save.md) | settings-merge-save | accepted | 2026-11-13 |
 | [0009](adr-0009-own-file-engines.md) | own-file-engines | accepted | 2026-11-07 |
 

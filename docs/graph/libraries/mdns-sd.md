@@ -40,18 +40,18 @@ ServiceEvent::{ServiceResolved, ServiceRemoved, SearchStopped}; Receiver
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21, panics reachable from the local network, no 0.13 fix:** a truncated HINFO record (upstream PR 499, fixed in 0.21.2)
+- 2026-12-21, panics reachable from the local network, no 0.13 fix: a truncated HINFO record (upstream PR 499, fixed in 0.21.2)
   and a label of 64 bytes or more (issue 483, fixed in 0.20.3) panic the daemon thread. Upstream source read, not reproduced; that
   the second is reachable at this pin is inferred.
-- **2026-12-21, effect here:** with unwinding, discovery stops until restart. The Windows and Linux release profile sets
+- 2026-12-21, effect here: with unwinding, discovery stops until restart. The Windows and Linux release profile sets
   `panic = "abort"` (`Cargo.toml` `[profile.release]`), so the whole app would end instead (inference, not reproduced).
   `crates/rf-mac` sets no abort profile.
-- **2026-12-21, loopback flag:** set it on the querier on Windows and on the responder on Unix.
-- **2026-12-21, property size:** docs say an entry over 255 bytes is truncated; the device name goes into one.
+- 2026-12-21, loopback flag: set it on the querier on Windows and on the responder on Unix.
+- 2026-12-21, property size: docs say an entry over 255 bytes is truncated; the device name goes into one.
 
 ## 6. Deprecations in this version
 
-Not recorded.
+Deprecations are not recorded.
 
 ## 7. Security
 
@@ -68,7 +68,7 @@ Not recorded.
 
 ## 9. Performance & cost notes
 
-Not recorded.
+Performance and cost are not recorded.
 
 ## 10. References
 
@@ -81,7 +81,7 @@ Retrieval records: [sources/index.md](../sources/index.md).
 
 ## 11. Alternatives considered
 
-Not recorded.
+Alternatives are not recorded.
 
 ## 12. Changelog
 

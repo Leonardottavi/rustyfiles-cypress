@@ -22,7 +22,7 @@ load_when:
 est_tokens: 270
 ---
 
-# mdns-sd — when this expertise is in play
+# mdns-sd: when this expertise is in play
 
 ## In play for
 

@@ -95,11 +95,11 @@ All 2026-12-21, from static reading, not reproduced.
 
 ## Where the code is
 
-- `crates/rf-app/src/lib.rs` — dispatcher, dialog registration, main services
-- `crates/rf-app/src/{ops,status_center,undo,archive_view}.rs`, `organizer/` — operations
-- `crates/rf-app/src/{quick_search,search_pipe,quick_jump,search_kinds}.rs` — search
-- `crates/rf-app/src/look/` — DirectLook · `convert_*.rs` — converters
-- `crates/rf-app/src/{installer,addons,themes_market,ferry,state_api}.rs` — updates, stores, network, scripts
+- `crates/rf-app/src/lib.rs`: dispatcher, dialog registration, main services
+- `crates/rf-app/src/{ops,status_center,undo,archive_view}.rs`, `organizer/`: operations
+- `crates/rf-app/src/{quick_search,search_pipe,quick_jump,search_kinds}.rs`: search
+- `crates/rf-app/src/look/`: DirectLook · `convert_*.rs`: converters
+- `crates/rf-app/src/{installer,addons,themes_market,ferry,state_api}.rs`: updates, stores, network, scripts
 
 ## Leaves
 

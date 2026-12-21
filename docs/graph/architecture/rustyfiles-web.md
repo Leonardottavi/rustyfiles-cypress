@@ -33,8 +33,9 @@ the result page for both, and old long links stay in circulation.
 
 Static reading, not reproduced.
 
-- The request uses its own HTTP agent, without the shared proxy and certificate handling. Behind a
-  company proxy it is likely to fall back to the long link (inference).
+- The request uses its own HTTP agent, not the shared one. What such an agent misses is in
+  [`../libraries/ureq.md`](../libraries/ureq.md) §5. Behind a company proxy that puts in its own certificate
+  it is likely to fall back to the long link (inference).
 - `PRIVACY.md` says the browser opens the page for a shared link. It does not mention that the app
   sends the result to the site first. What this means for the user is in
   [`../legal/user-data-transmission.md`](../legal/user-data-transmission.md).

@@ -43,16 +43,16 @@ CompressionMethod::{Stored, Deflated}; DateTime; result::ZipError
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21, names:** never join `ZipFile::name()` to a folder. In version 9 `name()` returns a `Result`.
-- **2026-12-21, missing codecs:** bzip2, LZMA, XZ, Zstandard and PPMd entries are not decodable by this feature set. Whether `rarchive`
+- 2026-12-21, names: never join `ZipFile::name()` to a folder. In version 9 `name()` returns a `Result`.
+- 2026-12-21, missing codecs: bzip2, LZMA, XZ, Zstandard and PPMd entries are not decodable by this feature set. Whether `rarchive`
   covers them is not recorded.
-- **2026-12-21, AES:** the authentication code is checked only at the end of an entry; do not keep output of a failed read.
-- **2026-12-21, limits:** a user's extraction, and the add-on install (`addons.rs`, `rf_archive::extract`), run with no byte limit.
-- **2026-12-21, silent cut:** `doc_read.rs` `zip_read` truncates at its cap instead of reporting an error.
+- 2026-12-21, AES: the authentication code is checked only at the end of an entry; do not keep output of a failed read.
+- 2026-12-21, limits: a user's extraction, and the add-on install (`addons.rs`, `rf_archive::extract`), run with no byte limit.
+- 2026-12-21, silent cut: `doc_read.rs` `zip_read` truncates at its cap instead of reporting an error.
 
 ## 6. Deprecations in this version
 
-Not recorded.
+Deprecations are not recorded.
 
 ## 7. Security
 
@@ -68,7 +68,7 @@ Not recorded.
 
 ## 9. Performance & cost notes
 
-Not recorded.
+Performance and cost are not recorded.
 
 ## 10. References
 
@@ -82,7 +82,7 @@ Retrieval records: [sources/index.md](../sources/index.md).
 
 ## 11. Alternatives considered
 
-Not recorded.
+Alternatives are not recorded.
 
 ## 12. Changelog
 

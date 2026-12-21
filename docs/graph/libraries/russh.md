@@ -47,17 +47,17 @@ russh_sftp::client::SftpSession   # new, set_timeout, read_dir, metadata, open, 
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21, algorithms are features:** since 0.66.0 only Ed25519, Curve25519 and ChaCha20-Poly1305 are built without extra
+- 2026-12-21, algorithms are features: since 0.66.0 only Ed25519, Curve25519 and ChaCha20-Poly1305 are built without extra
   features. Removing one from the list breaks older servers.
-- **2026-12-21, dead peers:** `inactivity_timeout` is `None` and no keep-alive is set, so a pooled connection to a vanished peer is noticed
+- 2026-12-21, dead peers: `inactivity_timeout` is `None` and no keep-alive is set, so a pooled connection to a vanished peer is noticed
   only by request timeouts (inference).
-- **2026-12-21, large folders:** `read_dir` collects every entry with no cap seen upstream (inference).
-- **2026-12-21, rename:** plain `rename` and `posix_rename` differ on overwrite. `move_into` checks for an existing name first.
-- **2026-12-21, shared source:** a new `crate::` dependency in `sftp.rs` breaks `rf-linux`.
+- 2026-12-21, large folders: `read_dir` collects every entry with no cap seen upstream (inference).
+- 2026-12-21, rename: plain `rename` and `posix_rename` differ on overwrite. `move_into` checks for an existing name first.
+- 2026-12-21, shared source: a new `crate::` dependency in `sftp.rs` breaks `rf-linux`.
 
 ## 6. Deprecations in this version
 
-Not recorded.
+Deprecations are not recorded.
 
 ## 7. Security
 
@@ -74,7 +74,7 @@ Not recorded.
 
 ## 9. Performance & cost notes
 
-Not recorded.
+Performance and cost are not recorded.
 
 ## 10. References
 

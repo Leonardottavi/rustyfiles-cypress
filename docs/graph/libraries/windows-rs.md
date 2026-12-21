@@ -52,16 +52,16 @@ context-menu site (`ctxmenu.rs:191`), UI Automation providers (`picker_uia.rs`),
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21 — patched vtables:** `rf-dialog/src/lib.rs:242-303` copies and patches the vtables of
+- 2026-12-21, patched vtables: `rf-dialog/src/lib.rs:242-303` copies and patches the vtables of
   windows-rs objects, with lengths taken from `windows-core` types. An upgrade can break it silently.
-- **2026-12-21 — uncounted pointers:** the dialog's `Relay` holds the wrapper's address without a
+- 2026-12-21, uncounted pointers: the dialog's `Relay` holds the wrapper's address without a
   reference; `Drop` must unadvise it first.
-- **2026-12-21 — panics at the ABI:** unwinding out of an `extern "system"` function is undefined
+- 2026-12-21, panics at the ABI: unwinding out of an `extern "system"` function is undefined
   behaviour, and this workspace's release build aborts instead ([rust.md](rust.md)).
 
 ## 6. Deprecations in this version
 
-Not recorded.
+Deprecations are not recorded.
 
 ## 7. Security
 
@@ -79,7 +79,7 @@ Not recorded.
 
 ## 9. Performance & cost notes
 
-Not recorded.
+Performance and cost are not recorded.
 
 ## 10. References
 
@@ -87,8 +87,8 @@ Not recorded.
 
 ## 11. Alternatives considered
 
-Not recorded.
+Alternatives are not recorded.
 
 ## 12. Changelog
 
-- 2026-12-21 — created from static reading; no build, no import smoke test.
+- 2026-12-21: created from static reading; no build, no import smoke test.

@@ -45,6 +45,7 @@ installed one.
 | `foldersizes.bin`, `network-last.txt` | caches | `rf-app/src/lib.rs:1739`, `folder_view.rs:3868` |
 | `hyperdownload-history.json` | download sources | `rf-app/src/hd_history.rs:34` |
 | `addons\<id>\<version>\`, `installed.json` | add-ons | `rf-app/src/addons.rs:9-11` |
+| `shell-startup.log`, `shell-timing.log` | shell mode logs, each written anew; what every log holds and how long it is kept is in `runbooks/operations.md` | `rf-app/src/shell/startup.rs:20`, `rf-app/src/shell/timing.rs:14` |
 | `dialog.log`, `dialog-windows-apps.txt`, `dialog\<build>\` | dialog DLL log, opt-outs, registered copy | `rf-dialog/src/lib.rs:20`, `rf-dialog/src/proto.rs:84`, `rf-app/src/lib.rs:376` |
 
 ## Elsewhere
@@ -81,8 +82,8 @@ installed one.
 - Several writers rename without syncing first (for example
   `rf-settings/src/merge.rs`, `rf-app/src/bookmarks.rs`): no cover for power
   loss.
-- Appearance settings refuse unknown fields while `Settings` ignores them: an
-  older build rejects a theme bundle that has a new key.
+- An older build cannot read theme appearance data with a new key:
+  `subsystem.settings`, "Sharp edges".
 - An older build and a newer one can share these files; only the three versioned
   stores above guard against that.
 

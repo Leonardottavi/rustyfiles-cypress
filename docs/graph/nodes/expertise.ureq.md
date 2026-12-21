@@ -22,7 +22,7 @@ load_when:
 est_tokens: 300
 ---
 
-# ureq — when this expertise is in play
+# ureq: when this expertise is in play
 
 ## In play for
 
@@ -32,8 +32,8 @@ HyperDownload RPC, the local media stream, and Velopack's downloads underneath.
 ## What goes wrong without it
 
 - A new agent without limits blocks its thread forever: the client sets no timeouts of its own.
-- A new agent built outside the shared helper loses the Windows proxy and the system certificates, so it
-  fails on company networks where the store works.
+- A new agent built outside the shared helper trusts only the bundled root certificates and misses a
+  per-protocol Windows proxy, so it can fail on company networks where the store works.
 - A minor bump pulls in a C crypto library that the ARM64 build cannot assume.
 - A streamed body is read without a cap.
 

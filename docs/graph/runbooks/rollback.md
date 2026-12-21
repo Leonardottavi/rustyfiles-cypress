@@ -26,9 +26,8 @@ intent.
   tree.
 - **Settings may not go back cleanly.** The new version migrates
   `settings.toml` when it loads it, and nothing in the source describes the way
-  back. Theme appearance data refuses unknown keys
-  (`crates/rf-settings/src/appearance.rs`), so an older version can reject what
-  a newer one wrote.
+  back. Keys the older version does not know survive its saves; theme
+  appearance is the exception (`subsystem.settings`, "Sharp edges").
 
 Not recorded: whether installing an older `Setup.exe` over a newer copy works,
 and what deleting a GitHub release does to later delta packages.

@@ -23,7 +23,7 @@ load_when:
 est_tokens: 300
 ---
 
-# zip — when this expertise is in play
+# zip: when this expertise is in play
 
 ## In play for
 

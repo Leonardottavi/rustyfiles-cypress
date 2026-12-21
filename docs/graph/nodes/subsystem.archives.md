@@ -21,7 +21,7 @@ libraries:
   - sevenz-rust2
 load_when:
   - "rf-archive"
-  - "archive, archive extraction, extract an archive, extracting an archive, archive bug, create an archive, edit an archive"
+  - "archive, archive extraction, extract an archive, extracting an archive, archive bug, archive format, create an archive, edit an archive"
   - "zip extraction, extract a zip, unzip, create zip, 7z archive, rar archive, tar archive, iso image, WinRAR"
   - "archive password, extraction limit, archive member name, zip slip, zip bomb"
 est_tokens: 850

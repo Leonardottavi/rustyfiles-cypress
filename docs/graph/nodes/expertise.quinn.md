@@ -23,7 +23,7 @@ load_when:
 est_tokens: 270
 ---
 
-# quinn — when this expertise is in play
+# quinn: when this expertise is in play
 
 ## In play for
 

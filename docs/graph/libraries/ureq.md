@@ -43,20 +43,23 @@ Body::into_reader   # always read through a caller-side cap or an exact range le
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21, no default timeouts:** every agent must set them, or a call can block forever. All non-test agents read here do,
+- 2026-12-21, no default timeouts: every agent must set them, or a call can block forever. All non-test agents read here do,
   except the vendored Velopack agent (see [velopack](velopack.md)).
-- **2026-12-21, agents outside the shared helper:** `installer.rs` `learn_importance`, `bench_view.rs:418` and `hyperdownload.rs:242`
-  build their own with default bundled roots and no shared proxy logic, so they can fail where the store works (inference).
-- **2026-12-21, body limits:** `into_reader` has no 10 MB cap, and at 3.5.1 a limit may not bound decompressed gzip output (fixed in
+- 2026-12-21, agents outside the shared helper: `installer.rs:208` `learn_importance`, `bench_view.rs:418` and `hyperdownload.rs:242`
+  build their own from ureq's defaults. The default reads the environment proxy and, with `win-system-proxy`
+  (`crates/rf-app/Cargo.toml:20`), the Windows proxy. It trusts only the bundled roots and does not parse the per-protocol
+  `ProxyServer` form (`http=..;https=..`), so these agents can fail where the store works (inference; the third calls only
+  `127.0.0.1`).
+- 2026-12-21, body limits: `into_reader` has no 10 MB cap, and at 3.5.1 a limit may not bound decompressed gzip output (fixed in
   3.5.2).
-- **2026-12-21, download size:** the add-on `download` loop stops at the listed size only between requests; no hard cap was seen.
-- **2026-12-21, rf-mac:** only the vendored requirement `3.4` applies there, so a lock update could select 3.6 and its `aws-lc-rs`
+- 2026-12-21, download size: the add-on `download` loop stops at the listed size only between requests; no hard cap was seen.
+- 2026-12-21, rf-mac: only the vendored requirement `3.4` applies there, so a lock update could select 3.6 and its `aws-lc-rs`
   default. The `~3.5` hold does not protect that lockfile (inference from the manifests).
-- **2026-12-21, proxy gaps:** PAC and auto-detect settings are not read (inference from upstream source).
+- 2026-12-21, proxy gaps: PAC and auto-detect settings are not read (inference from upstream source).
 
 ## 6. Deprecations in this version
 
-Not recorded.
+Deprecations are not recorded.
 
 ## 7. Security
 
@@ -73,7 +76,7 @@ Not recorded.
 
 ## 9. Performance & cost notes
 
-Not recorded.
+Performance and cost are not recorded.
 
 ## 10. References
 
@@ -86,7 +89,7 @@ Retrieval records: [sources/index.md](../sources/index.md).
 
 ## 11. Alternatives considered
 
-Not recorded.
+Alternatives are not recorded.
 
 ## 12. Changelog
 

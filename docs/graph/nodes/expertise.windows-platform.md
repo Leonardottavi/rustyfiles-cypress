@@ -24,7 +24,7 @@ load_when:
 est_tokens: 560
 ---
 
-# windows-platform — when this expertise is in play
+# windows-platform: when this expertise is in play
 
 ## In play for
 

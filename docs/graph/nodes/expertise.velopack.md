@@ -25,7 +25,7 @@ load_when:
 est_tokens: 340
 ---
 
-# velopack — when this expertise is in play
+# velopack: when this expertise is in play
 
 ## In play for
 

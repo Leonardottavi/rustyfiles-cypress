@@ -31,8 +31,8 @@ and on [elevation and pipes](../sources/normalized/windows-platform-elevation-pi
 | 4 DLL loading | bare names for system DLLs; no `SetDefaultDllDirectories` found | `rf-dialog/src/lib.rs:67`, `rf-win/src/network.rs:141`, `menu_theme.rs:53`, `preview_host.rs:549` |
 | 6 helper pipe | descriptor, first instance, no remote clients, one instance; client impersonated, checked, reverted; the app connects at identification level only | `crates/rf-elevate/src/win.rs:903`, `:328`, `:1033` |
 | 6 dialog pipe | first instance, no remote clients, one instance, peer program checked; default descriptor | `crates/rf-dialog/src/ipc.rs:236`, `:274` |
-| 6 single-instance pipe | first instance and no remote clients; default descriptor | `crates/rf-win/src/single_instance.rs:438` |
-| 6 hand-over pipe | no remote clients; default descriptor, no first-instance flag | `crates/rf-win/src/handover.rs:411` |
+| 6 single-instance pipe | first instance and no remote clients; the sender checks the server's account; default descriptor | `crates/rf-win/src/single_instance.rs:438`, `:209` |
+| 6 hand-over pipe | no remote clients; the sender checks the server's account; default descriptor, no first-instance flag | `crates/rf-win/src/handover.rs:411`, `:509` |
 | 6 state pipe | explicit descriptor, no remote clients; no first-instance flag | `crates/rf-win/src/statepipe.rs:63` |
 
 ## Departures
@@ -42,8 +42,10 @@ From static reading, not reproduced; none has a recorded reason unless one is gi
 - **A panic in the dialog DLL ends the host program**, because the release build aborts.
 - **`comdlg32.dll` is loaded by bare name** inside other programs. Whether that is acceptable is an open
   question for `agent.security`.
-- **Two pipes cannot detect a squatted name**, and three use the default descriptor, which lets Everyone
-  read. What another process could gain was not assessed.
+- **Two pipes, hand-over and state, do not claim the first instance**, and three use the default descriptor,
+  which lets Everyone read. On the hand-over and single-instance pipes `server_is_this_user` refuses a server
+  of another account before anything is sent. It does not tell apart another program of the same user. What
+  such a program could gain was not assessed.
 
 ## What was not measured
 

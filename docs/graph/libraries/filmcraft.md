@@ -42,17 +42,17 @@ filmcraft_opus::Decoder   # rf-convert audio.rs
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21, hostile files:** upstream states no fuzzing, memory or time limit. Its no-panic lints do not cover indexing, arithmetic
+- 2026-12-21, hostile files: upstream states no fuzzing, memory or time limit. Its no-panic lints do not cover indexing, arithmetic
   or allocation, and the release profile aborts on panic.
-- **2026-12-21, not fuzzed here:** no nightly target reaches FilmCraft (`fuzz/fuzz_targets`).
-- **2026-12-21, uncapped buffer:** `crates/rf-player/src/png.rs` `decode` sizes a buffer from the PNG header with no cap (static reading,
+- 2026-12-21, not fuzzed here: no nightly target reaches FilmCraft (`fuzz/fuzz_targets`).
+- 2026-12-21, uncapped buffer: `crates/rf-player/src/png.rs` `decode` sizes a buffer from the PNG header with no cap (static reading,
   not reproduced).
-- **2026-12-21, extension lists:** `can_open` uses FilmCraft's lists, which can drift from the lists in `rustdecoder` and `rd_video.rs`.
-- **2026-12-21, GOP cache:** upstream documents no size limit.
+- 2026-12-21, extension lists: `can_open` uses FilmCraft's lists, which can drift from the lists in `rustdecoder` and `rd_video.rs`.
+- 2026-12-21, GOP cache: upstream documents no size limit.
 
 ## 6. Deprecations in this version
 
-Not recorded.
+Deprecations are not recorded.
 
 ## 7. Security
 
@@ -66,7 +66,7 @@ Move all six `rev` values together. No API stability is promised, so expect sour
 
 ## 9. Performance & cost notes
 
-Not recorded.
+Performance and cost are not recorded.
 
 ## 10. References
 

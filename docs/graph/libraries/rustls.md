@@ -44,15 +44,15 @@ pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixT
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21, no identity in TLS:** any new code path that opens a connection must do the fingerprint check itself; TLS success says
+- 2026-12-21, no identity in TLS: any new code path that opens a connection must do the fingerprint check itself; TLS success says
   nothing about who the peer is.
-- **2026-12-21, ring only:** default features would add `aws_lc_rs`. The ARM64 build cannot assume CMake and NASM
+- 2026-12-21, ring only: default features would add `aws_lc_rs`. The ARM64 build cannot assume CMake and NASM
   (`crates/rf-win/Cargo.toml:49`); `ring` itself needs clang there.
-- **2026-12-21, feature union:** another crate can enable `tls12`; the version list in the builder is what forbids it.
+- 2026-12-21, feature union: another crate can enable `tls12`; the version list in the builder is what forbids it.
 
 ## 6. Deprecations in this version
 
-Not recorded.
+Deprecations are not recorded.
 
 ## 7. Security
 
@@ -64,11 +64,11 @@ Not recorded.
 
 ## 8. Upgrade path
 
-Not recorded.
+Not recorded for this pin.
 
 ## 9. Performance & cost notes
 
-Not recorded.
+Performance and cost are not recorded.
 
 ## 10. References
 
@@ -81,7 +81,7 @@ Retrieval records: [sources/index.md](../sources/index.md).
 
 ## 11. Alternatives considered
 
-Not recorded.
+Alternatives are not recorded.
 
 ## 12. Changelog
 

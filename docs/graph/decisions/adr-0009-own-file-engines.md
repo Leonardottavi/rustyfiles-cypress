@@ -11,12 +11,22 @@ See frontmatter. Decided upstream; recorded from source on 2026-12-21, not yet r
 
 ## Date
 
-2026-11-07 (commit `47bb3650`, the first in the history)
+2026-11-07 (commit `47bb3650`, the first in the history) for copy, move and permanent delete; recycling followed on
+2026-11-29 (commit `367976a0`)
 
 ## Context
 
-Windows' `IFileOperation` is slow with many small files. The header of `fastrecycle.rs` gives 47 s in
-Explorer's engine against 0.2 s for 20,000 files. It also never finishes when no shell window exists.
+Windows' engine works one file at a time. The header of `fastcopy.rs` in the first commit gives about 200 s
+for 20,000 small files against about 10 s for a parallel copy, and leaves the other cases to the shell engine
+so that "behavior stays Explorer's where it matters".
+
+Two reasons came later:
+
+- 2026-11-13 (`f5dbeb1c`): in a trial without Explorer, operations through Windows' engine never finished,
+  because no shell window existed (`engine_guard.rs`).
+- 2026-11-29 (`367976a0`): recycling 20,000 files took 47 s through Windows' engine, where another file manager
+  took 0.2 s (header of `fastrecycle.rs`).
+
 The figures are the project's own; they were not measured again here.
 
 ## Decision
@@ -31,11 +41,11 @@ the cases where Explorer's behaviour matters.
   source is deleted (`crosscut.data-integrity`).
 - Links, junctions, virtual folders and files that fail go to the shell engine.
 - Check that would fail on a silent reversal: tests in `fastcopy.rs`, `fastdelete.rs` and
-  `fastrecycle.rs`. Several skip themselves without a shell window. Speed tests depend on the machine.
+  `fastrecycle.rs`. Speed tests depend on the machine.
 
 ## Alternatives considered
 
-- **Only the shell engine:** rejected for speed, and because it cannot work without a shell.
+- **Only the shell engine:** rejected for speed; since 2026-11-13 also because it does not finish without a shell.
 - Others: not recorded.
 
 ## Reversibility

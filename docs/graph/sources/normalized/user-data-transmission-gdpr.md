@@ -24,8 +24,8 @@ and check the consolidated text and corrigenda before relying on it.
 - Art 4(2): "processing" expressly includes disclosure by transmission.
 
 ## Does it apply
-- Art 2(2)(c), recital 18: not to a person's purely personal or household activity, but it
-  does apply to those who provide the means for it.
+- Art 2(2)(c), recital 18: it does not apply to a person's purely personal or household
+  activity. It does apply to those who provide the means for it.
 - Art 3: controllers established in the Union; also others offering goods or services
   (paid or free) to people in the Union, or monitoring their behaviour there.
 - Art 4(7), (8): controller decides purposes and means; processor acts on its behalf.

@@ -22,7 +22,7 @@ load_when:
 est_tokens: 700
 ---
 
-# swift — when this expertise is in play
+# swift: when this expertise is in play
 
 ## In play for
 
@@ -41,7 +41,7 @@ Rust and arrives through `crates/rf-mac`.
 
 ## Composition
 
-- `expertise.uniffi` — when the task reaches the generated bindings, a type that crosses into Rust,
+- `expertise.uniffi`: when the task reaches the generated bindings, a type that crosses into Rust,
   or a Rust callback such as `FerryListener`.
 
 ## Testing idiom

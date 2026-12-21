@@ -16,6 +16,7 @@ peers:
 load_when:
   - "rf-i18n, i18n"
   - "interface text, UI text, translation text, UI translation, translate a text, change a translation, missing translation"
+  - "button label, label a button, menu label, translate a label"
   - "Turkish string, Turkish text, English pair, typo in a text"
   - "interface language, language setting, locale file, locale fallback, right to left, RTL, Arabic, Hebrew, Persian"
 est_tokens: 720
@@ -35,11 +36,14 @@ and locales are files of `crates/rf-app`.
   Without Turkish, `AGENTS.md` ("Interface texts") says what to do.
 - **The Turkish literal is the key.** Correcting a typo in it orphans the text in every locale and in
   the English pairs, so change the pair in the same edit and say so in the pull request.
-- `crates/rf-app/locales/*.json` is the maintainer's: do not edit it.
+- `crates/rf-app/locales/*.json` is the maintainer's: do not edit it. That pattern includes `_source.json`, and
+  `CONTRIBUTING.md` leaves `scripts/i18n_*.py` to the maintainer. So a new text turns the `i18n-source` gate red
+  until the maintainer brings the file up to date. Some contributors' commits did change `_source.json`; whether
+  that is welcome is not recorded, so ask before doing it.
 
 **Lookup** falls back from the locale to English to Turkish (`rf-i18n/src/lib.rs:360-380`). A text built
-at run time, such as an error with a path or a code, matches on its shape: the part before `": "`, or an
-ending `(kod N)` (`:412-440`). A changed shape loses the translation.
+at run time matches on its shape (`td`, `:412-440`): an ending `(kod N)`, or else every part between `": "`
+is looked up on its own and an unknown part stays as it is. A changed shape loses the translation.
 
 **Setting the language.** Call rf-app's `i18n::set`, not `rf_i18n::set`. Only the first also hands the
 translator to `rf-win` and `rf-archive` and turns the layout (`crates/rf-app/src/i18n.rs:8-14`).

@@ -5,6 +5,10 @@
 > (`library-corpus/README.md`). Orientation for a library, not a record of one
 > project's versions: for exact pins, CVEs, and per-release behavior, run
 > `ingest-library` against the project's own lockfile.
+>
+> **In this repository only "Project notes", the last section, describes rustyfiles.** The text above it is the
+> seed's, written for a desktop program on a small aarch64 Linux board with 4 GB of memory. Do not take its advice as
+> this project's. The pages it names (`crates/fltk`, `alacritty_terminal`, `portable-pty`) are not in this graph.
 
 ## What it is
 Rust is a compiled, statically typed systems language with ownership-based

@@ -53,21 +53,21 @@ tools, the Windows SDK and `fxc.exe` for release builds.
 
 ## 5. Pitfalls and sharp edges
 
-- **2026-12-21 — the patch can go unused:** if the kit moves to a release that wants another gpui, Cargo
+- 2026-12-21, the patch can go unused: if the kit moves to a release that wants another gpui, Cargo
   only warns and builds the registry's crate. The test
   `the_lock_file_has_one_window_layer_and_it_is_our_fork` (`crates/rf-app/src/lib.rs`) guards this. Move
   every gpui crate to one revision together.
-- **2026-12-21 — debug stack:** a debug build overflows on its first frame without the 8 MB stack that
+- 2026-12-21, debug stack: a debug build overflows on its first frame without the 8 MB stack that
   `crates/rf-app/build.rs` `debug_stack` links in (issue 3304).
-- **2026-12-21 — Mica:** `apply_component_theme` must keep the component root's background transparent
+- 2026-12-21, Mica: `apply_component_theme` must keep the component root's background transparent
   (`crates/rf-app/src/settings.rs:206`).
-- **2026-12-21 — shortcuts:** a binding fires before the input sees the key; the `!Input` context is
+- 2026-12-21, shortcuts: a binding fires before the input sees the key; the `!Input` context is
   what protects typing (`crates/rf-app/src/actions.rs:222`, issue 1031).
-- **2026-12-21 — contrast themes:** neither upstream GPUI nor gpui-component 1.0.0 handles Windows
+- 2026-12-21, contrast themes: neither upstream GPUI nor gpui-component 1.0.0 handles Windows
   contrast themes; the fork was not read.
-- **2026-12-21 — two GPUIs in the lock:** `gpui-fast*` packages come in through `gpui-kit`
+- 2026-12-21, two GPUIs in the lock: `gpui-fast*` packages come in through `gpui-kit`
   (`gpui-fast-platform`, `gpui-fast-web`). Whether they are compiled for the app is not recorded.
-- **2026-12-21 — stale name:** `README.md:578` names the fork `gpui-pre-windows`; the manifest uses `rf-gpui`.
+- 2026-12-21, stale name: `README.md:578` names the fork `gpui-pre-windows`; the manifest uses `rf-gpui`.
 
 ## 6. Deprecations in this version
 
@@ -96,8 +96,8 @@ Not measured in this pass.
 
 ## 11. Alternatives considered
 
-Not recorded.
+Alternatives are not recorded.
 
 ## 12. Changelog
 
-- 2026-12-21 — created from static reading; no build, no import smoke test.
+- 2026-12-21: created from static reading; no build, no import smoke test.

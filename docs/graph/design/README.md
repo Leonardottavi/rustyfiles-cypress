@@ -4,7 +4,7 @@ Implementable interface/interaction design specs, authored by
 `ui-ux-designer`, each mapping to a spec's §3 (user-facing behavior)
 and §9 (acceptance criteria).
 
-- `<feature>.md` — one design spec per deliverable. It opens with a
+- `<feature>.md`: one design spec per deliverable. It opens with a
   short **Direction** part: the impression and character the interface
   aims for, its composition, how typography, color, spacing, density
   and surfaces work together, which interaction it puts first, and the
@@ -15,7 +15,7 @@ and §9 (acceptance criteria).
   accessibility implementation notes (the floor itself is owned by
   `product`). A rendered reference is optional and sits beside the
   leaf; no mockup or moodboard is required.
-- `tokens.md` — the project's design-token and component-system
+- `tokens.md`: the project's design-token and component-system
   reference, kept current as specs extend it.
 
 A plan row that realizes a leaf names it in its `Visual design:` field

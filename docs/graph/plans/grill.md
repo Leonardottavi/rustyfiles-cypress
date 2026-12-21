@@ -13,7 +13,7 @@ ignores. What later work needs from them is written here with its source path.
 - Feature or goal: first knowledge graph (growth)
 - Date: 2026-12-21
 - Owner: the repository owner
-- Current phase: growth, authoring (Phase 3/4)
+- Current phase: growth, validation and fixes (Phase 6)
 - Design readiness: not applicable, no increment is approved
 - Related documentation: `docs/graph/index.md`, `docs/graph/sources/index.md`
 - Related specs: none exist, see `docs/graph/specs/index.md`
@@ -144,6 +144,10 @@ the first check, because each finding has to be confirmed before it is fixed.
 | 39 | Correct `README.md:340-341` and the RTL comment in `crates/rf-i18n/src/lib.rs`? They say the layout is not mirrored; `crates/rf-app/src/i18n.rs:12-14` mirrors it, but for the Dock | readers and translators are told the wrong thing | the code is right | look at a window in Arabic, then correct both texts | owner | — |
 | 40 | Are the `gpui-fast*` packages of the root lockfile compiled? They come in through `gpui-kit` | they count in the dependency and licence review | not recorded | `cargo tree` for the Windows target | implementer | — |
 | 41 | Corrects rows 11 and 12: the project's own `rarchive` reads 7z first, so both concern only the archives it declines. Read in `crates/rf-archive`: names, links, overwriting and, when `max_bytes` is set, total size are covered; checksums and decoder memory were not seen | narrows the review of row 12 | the fallback path is the open part | row 12, on files `rarchive` declines | security | — |
+| 42 | Corrects row 31: the two agents do follow a Windows proxy. `crates/rf-app/Cargo.toml:20` turns on `win-system-proxy`, and ureq 3.5.1's default configuration reads the environment proxy, then that one. What they lack is the system certificate store and the per-protocol `ProxyServer` form (`http=..;https=..`) | the failure is narrower: a proxy that puts in its own certificate, or one set per protocol (inference) | use the shared helper of `addons.rs` | with row 31 | implementer | — |
+| 43 | Corrects row 35: the Settings switch and button can be reached with Tab and pressed with Enter or Space (`tab_index(0)`, `crates/rf-app/src/settings_view.rs:737,891`). Missing are a role, a name and a focus style of their own; whether the GPUI fork draws a focus mark is not recorded. Static reading, not reproduced | the gap is for screen readers and for seeing the focus, not for keyboard access | gap | with row 35 | ui-ux-designer | — |
+| 44 | Narrows row 27: before it sends, the program checks that the pipe's server runs as this account (`server_is_this_user`, `crates/rf-win/src/single_instance.rs:209`, called at `crates/rf-win/src/handover.rs:509`). A name taken by another account receives nothing; another program of the same user is not told apart | only the same-user case is open, which is row 22's question | as described | threat review, after row 22 | security | — |
+| 45 | Write library pages for `rarchive` (0.1.2) and the `hadris-*` crates (3.0.0-rc.4)? Both read untrusted files in `crates/rf-archive` and have only a row in `docs/graph/libraries/index.md` | limits, panics and advisories of these parsers are not recorded; `hadris-*` is a release candidate | pages are owed | `protocol.ingest-library`, one page for each family | docs-librarian | — |
 
 Gaps behind row 25:
 
@@ -166,6 +170,7 @@ Ask the owner to approve increment 1 (§9), after growth validation closes.
 ## 15. Changelog
 - 2026-12-21: Opened by growth. Evidence, gaps, 20 unreproduced findings, five owner or backlog questions, spec candidates (§16) and one proposed increment.
 - 2026-12-21: Growth's librarian pass added rows 26 to 41 of §12 from the correction log. Rows 36 and 41 correct rows 17, 11 and 12; the older rows stay as written.
+- 2026-12-21: Growth validation (Phase 6, fix round 1) added rows 42 to 45 of §12. Row 42 corrects row 31, row 43 corrects row 35, row 44 narrows row 27, and row 45 is a new gap. The older rows stay as written. The phase line in §0 was brought up to date.
 
 ## 16. Spec candidates from growth
 
