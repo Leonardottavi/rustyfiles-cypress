@@ -9,7 +9,7 @@ the source does; what it should do against an outside standard is in
 |---|---|---|
 | [process-topology.md](process-topology.md) | which program starts which, over what, with which rights | `subsystem.process-boundaries` |
 | [windows-platform.md](windows-platform.md) | Windows versions, architectures, and what is written into Windows | `subsystem.windows-integration`, `expertise.windows-platform` |
-| [github-actions.md](github-actions.md) | how the workflows fit together | `crosscut.trust-boundaries` |
+| [github-actions.md](github-actions.md) | how the workflows fit together | `subsystem.build-release`, `expertise.github-actions` |
 | [signpath.md](signpath.md) | how release files are signed | `crosscut.trust-boundaries` |
 | [rustyfiles-web.md](rustyfiles-web.md) | what the app expects of rustyfiles.com | `subsystem.app-features` |
 

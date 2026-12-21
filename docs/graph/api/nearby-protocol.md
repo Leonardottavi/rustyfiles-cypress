@@ -1,6 +1,6 @@
 # Ferry protocol
 
-Owner: `subsystem.core-data`. The project's own specification is
+Owner: `subsystem.ferry`. The project's own specification is
 `docs/nearby-protocol.md`: it describes every message and is the contract
 between the Windows and macOS apps. This page gives the constants and the
 compatibility rules. Source and specification agreed on every point sampled on

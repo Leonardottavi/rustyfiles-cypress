@@ -11,7 +11,7 @@ requires:
   - expertise.rust
 peers:
   - expertise.sevenz-rust2
-  - subsystem.core-data
+  - subsystem.archives
   - crosscut.data-integrity
   - crosscut.trust-boundaries
 composes:
@@ -19,8 +19,7 @@ libraries:
   - zip
 artifacts:
 load_when:
-  - "zip crate, zip archive, zip file, ziparchive, zipwriter, zip entry, zip slip, zip bomb"
-  - "**/zipwrite.rs, crates/rf-archive/src/*"
+  - "zip crate, ziparchive, zipwriter, zip entry, zipcrypto"
 est_tokens: 300
 ---
 

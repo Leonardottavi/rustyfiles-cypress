@@ -18,9 +18,7 @@ libraries:
   - ureq
 artifacts:
 load_when:
-  - "ureq, ureq crate, ureq agent, http request, http client, http call, https, behind a proxy, system proxy, socks proxy"
-  - "resume a download, root certificates, certificate store"
-  - "**/addons.rs, **/stream.rs"
+  - "ureq, ureq crate, http, https, http client, system proxy, socks proxy, company proxy"
 est_tokens: 300
 ---
 

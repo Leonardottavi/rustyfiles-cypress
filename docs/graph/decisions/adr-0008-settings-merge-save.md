@@ -45,3 +45,6 @@ by all processes.
 ## References
 
 - `crates/rf-settings/src/merge.rs`; rule for new code: `subsystem.core-data`
+
+Note, 2026-12-21: the rule for new code moved to `subsystem.settings` (`settings.write-rule`) when
+`subsystem.core-data` was split. The decision is unchanged.

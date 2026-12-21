@@ -15,6 +15,9 @@ peers:
   - expertise.uniffi
   - expertise.russh
   - subsystem.core-data
+  - subsystem.archives
+  - subsystem.ferry
+  - subsystem.interface-texts
   - subsystem.windows-integration
   - subsystem.build-release
   - crosscut.data-integrity
@@ -22,9 +25,9 @@ libraries:
   - uniffi
   - swift
 load_when:
-  - "editing macos/**, crates/rf-mac/**, crates/rf-linux/**, packaging/linux/**"
-  - "macOS app, Mac build, AppKit, Swift, rf-mac, UniFFI bridge, Quick Look, dmg"
-  - "Linux port, rf-linux, Wayland, deb, rpm, AppImage, freedesktop, GVfs, udisks"
+  - "rf-linux, packaging linux"
+  - "macOS app, Mac app, Mac build, AppKit, Swift, rf-mac, UniFFI bridge, Quick Look, dmg"
+  - "Linux port, Wayland, deb, rpm, AppImage, freedesktop, GVfs, udisks"
   - "change a public type in a shared crate, does this break the Mac build"
 est_tokens: 820
 ---
@@ -58,7 +61,6 @@ trait to enforce the match.
   hand in `Organizer.swift:12-25`; the compiler does not check the pair.
 - Settings are in `UserDefaults`, apart from the Windows settings file; other
   files are listed in `data/local-state-files.md`.
-- Interface texts are English-keyed on the Mac, Turkish-keyed on Windows.
 - `rf-mac` is its own workspace with its own `Cargo.lock`.
 
 **Linux**
@@ -66,8 +68,8 @@ trait to enforce the match.
 - `rf-linux/src/platform.rs` holds the real implementations and `stubs.rs` the
   no-ops for Windows-only modules; `rf-app/src/linux_stubs.rs` does the same
   inside the app.
-- Four sources are compiled from `rf-win` by path: `sftp.rs`, `tr.rs`,
-  `docs/mod.rs`, `search/matcher.rs`. Editing them changes Linux.
+- Some sources of `rf-win` are compiled in by path, so editing them changes
+  Linux: the table is in `subsystem.windows-integration`.
 - Trash, thumbnails, default application and autostart follow the freedesktop
   specifications; drives come from the kernel and udev, mounts through
   `udisksctl` and `gio`.
@@ -107,6 +109,8 @@ From static reading on 2026-12-21, not reproduced:
 
 - `expertise.swift`, `expertise.uniffi`: for the Mac app and its bridge.
 - `expertise.russh`: when the SFTP code shared with Linux changes.
-- `subsystem.core-data`, `subsystem.windows-integration`: the shared sources.
+- `subsystem.core-data`, `subsystem.archives`, `subsystem.ferry`,
+  `subsystem.windows-integration`: the shared sources.
+- `subsystem.interface-texts`: how texts are keyed on each system.
 - `subsystem.build-release`: packages, signing and the manual Mac release.
 - `crosscut.data-integrity`: before changing `Transfers.swift` or `rf-linux/src/ops.rs`.

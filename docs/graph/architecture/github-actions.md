@@ -1,7 +1,6 @@
 # How the workflows fit together
 
-Owner: `crosscut.trust-boundaries`; `subsystem.build-release` and `expertise.github-actions` are its
-other readers. Read from `.github/workflows/` on 2026-12-21; no workflow was run and no run result was
+Owner: `subsystem.build-release`; `expertise.github-actions` is its other reader. Read from `.github/workflows/` on 2026-12-21; no workflow was run and no run result was
 read. The stance against GitHub's guidance is in
 [`../best-practices/github-actions.md`](../best-practices/github-actions.md); the steps of a release
 are in [`../runbooks/release.md`](../runbooks/release.md).

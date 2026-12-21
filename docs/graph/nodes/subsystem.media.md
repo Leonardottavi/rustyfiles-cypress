@@ -16,12 +16,12 @@ peers:
   - expertise.windows-platform
   - subsystem.app-features
   - subsystem.core-data
+  - subsystem.archives
   - crosscut.trust-boundaries
 libraries:
   - filmcraft
   - ureq
 load_when:
-  - "editing crates/rf-player/**, crates/rustdecoder/**, crates/rf-jxl/**, tools/gpustress/**, fuzz/**"
   - "rf-player, rustdecoder, rf-jxl, gpustress, fuzz target, cargo fuzz"
   - "video playback, video preview, video thumbnail, seek, audio sync, hardware decoding"
   - "H.264, HEVC, VP9, AV1, ProRes, container, MP4, MKV, demux, codec, Direct3D 11, DXVA"
@@ -77,7 +77,7 @@ From static reading on 2026-12-21, not reproduced:
 - FilmCraft decodes untrusted files in the DirectLook process, and
   `rd_video::probe` also parses there. `catch_unwind` cannot help while release
   builds abort on panic.
-- `rf-player/src/png.rs:78-80` sizes a buffer from the PNG header without a cap.
+- `rf-player/src/png.rs:64` sizes a buffer from the PNG header without a cap.
 - Tests that need `ffmpeg` or a GPU return early and count as passed
   (`rustdecoder/tests/container_robust.rs:45`): a green run may assert nothing.
   Whether the CI runners have either is not recorded.
@@ -100,5 +100,5 @@ rustdecoder replaces FilmCraft, which is not the default today.
 - `expertise.filmcraft`: when the decoder API or its pinned revision is in play.
 - `expertise.windows-rs`, `expertise.windows-platform`: for Direct3D, WASAPI and COM calls.
 - `subsystem.app-features`: owns the DirectLook viewers and the thumbnail pool.
-- `subsystem.core-data`: owns the parsers the fuzz targets do reach.
+- `subsystem.core-data`, `subsystem.archives`: own the parsers the fuzz targets do reach.
 - `crosscut.trust-boundaries`: when a parser of untrusted media changes.

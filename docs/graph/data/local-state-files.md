@@ -1,6 +1,6 @@
 # Local state files
 
-Owner: `subsystem.core-data`. Practice for these files:
+Owner: `subsystem.settings`. Practice for these files:
 `best-practices/local-state-files.md`. Read from source on 2026-12-21; no file
 was opened on a real machine. Short paths are under `crates/`.
 
@@ -69,18 +69,15 @@ installed one.
   (`rf-core/src/lib.rs:40,49`).
 - **One bad settings value costs that value**, not the file
   (`rf-settings/src/lib.rs:3404` `parse_lenient`).
-- **How settings are written** is `core-data.settings-write-rule` in
-  `subsystem.core-data`.
+- **How settings are written** is `settings.write-rule` in
+  `subsystem.settings`.
 
 ## Sharp edges (static reading, not reproduced)
 
 - The Ferry files do not follow the set-aside rule; the consequences are in
-  `subsystem.core-data`.
-- `rf-win/src/rotate.rs:140` replaces the user's picture with `ReplaceFileW`,
-  no backup name, and deletes the temporary file on any error. Per Microsoft's
-  page, error 1176 can leave only the replacement, so the delete could remove
-  the last copy. It is a user file, not state; the same pattern must not be
-  copied here (`sources/normalized/local-state-files-atomic-replace.md`).
+  `crosscut.data-integrity`.
+- Do not copy the replace pattern of `rf-win/src/rotate.rs`: it can lose the
+  file (`crosscut.data-integrity`).
 - Several writers rename without syncing first (for example
   `rf-settings/src/merge.rs`, `rf-app/src/bookmarks.rs`): no cover for power
   loss.

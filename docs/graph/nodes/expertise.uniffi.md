@@ -18,7 +18,7 @@ libraries:
 artifacts:
 load_when:
   - "uniffi, uniffi export, uniffi bindings, swift bindings, generated bindings, ffi bridge, foreign trait"
-  - "rf-mac, ferrylistener"
+  - "ferrylistener"
   - "*rf-mac/*"
 est_tokens: 440
 ---

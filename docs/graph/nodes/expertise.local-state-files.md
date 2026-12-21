@@ -10,15 +10,15 @@ owns:
 requires:
 peers:
   - crosscut.data-integrity
-  - subsystem.core-data
+  - subsystem.settings
 composes:
 libraries:
 artifacts:
   - best-practices/local-state-files.md
   - data/local-state-files.md
 load_when:
-  - "settings file, state file, settings.toml, trusted.json, config directory, persisted settings"
-  - "save settings, new settings field, serde default, unknown key, corrupt file, atomic write, temp file and rename, fsync"
+  - "state file, settings.toml, trusted.json, config directory, persisted settings"
+  - "save settings, serde default, unknown key, corrupt file, atomic write, temp file and rename, fsync"
   - "crates/rf-settings/src/merge.rs, **/settings.toml"
 est_tokens: 520
 ---

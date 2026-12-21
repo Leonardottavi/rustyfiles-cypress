@@ -28,12 +28,12 @@ File Explorer, which the app runs beside unless the user turns on more.
 
 | Capability | Owning node |
 |---|---|
-| tabs, dual pane, views, preview pane, tags, sessions, themes, 49 languages (*claim*) | `subsystem.app-ui` |
+| tabs, dual pane, views, preview pane, tags, sessions, themes, 49 languages (*claim*) | `subsystem.app-ui`, `subsystem.interface-texts` |
 | copy, move, delete, undo, bulk rename, compare, disk usage, organizer rules | `subsystem.app-features`, `domain.file-management` |
 | folder search, name index, quick search | `subsystem.app-features`, `subsystem.windows-integration` |
 | DirectLook preview on Space, video and audio playback | `subsystem.app-features`, `subsystem.media` |
-| archives as folders; conversion of pictures, sound, documents, tables, archives | `subsystem.core-data` |
-| Ferry, sending files between devices on one network | `subsystem.core-data` |
+| archives as folders; conversion of pictures, sound, documents, tables, archives | `subsystem.archives`, `subsystem.core-data` |
+| Ferry, sending files between devices on one network | `subsystem.ferry` |
 | default file manager, Open/Save dialogs, Dock, desktop, Windows shell | `subsystem.windows-integration`, `subsystem.process-boundaries`, `domain.shell-integration` |
 | updates, add-ons, theme store | `subsystem.app-features`, `subsystem.build-release` |
 | macOS and Linux versions | `subsystem.cross-platform` |
@@ -47,8 +47,7 @@ tests depend on the machine, and `AGENTS.md` forbids loosening them.
 ## Non-goals
 
 - Telemetry, analytics, crash reporting, accounts (`PRIVACY.md`; its list of
-  connections is incomplete, see `subsystem.app-features`).
-- Mirroring the interface for right-to-left languages: "not yet" in the README.
+  connections is incomplete, see `legal/user-data-transmission.md`).
 - Others: not recorded.
 
 ## Constraints

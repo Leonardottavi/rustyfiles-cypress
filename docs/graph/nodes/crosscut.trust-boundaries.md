@@ -15,19 +15,20 @@ peers:
   - crosscut.data-integrity
   - subsystem.process-boundaries
   - subsystem.app-features
-  - subsystem.core-data
+  - subsystem.archives
+  - subsystem.ferry
   - subsystem.build-release
+  - expertise.github-actions
   - method.security-controls
 artifacts:
   - architecture/signpath.md
-  - architecture/github-actions.md
   - legal/index.md
   - legal/user-data-transmission.md
 load_when:
   - "security review, threat model, trust boundary"
   - "privacy, telemetry, PRIVACY.md, outbound request, user data sent"
   - "administrator rights, elevation, UAC, named pipe security"
-  - "is this download verified, SHA-256, signature, code signing"
+  - "is this download verified, SHA-256, bad checksum, signature, code signing"
   - "pairing, trusted device, host key, peer certificate"
   - "DLL loading, injection, untrusted file, untrusted archive"
   - "crates/rf-elevate/**, crates/rf-dialog/**, crates/rf-shellguard/**, crates/rf-launcher/**, crates/rf-nearby/**"
@@ -94,14 +95,12 @@ All 2026-12-21, from static reading, not reproduced. Severity not assessed.
 - The mDNS library in use has daemon panics reachable from the local network, fixed only in later
   major lines; see `libraries/mdns-sd.md`.
 - An archive password given to `Rar.exe` is visible in the process list (`rf-archive/src/winrar.rs:126`).
-- `release.yml` publishes on a tag without tests and skips signing without its token
-  (`architecture/github-actions.md`).
+- A release can go out untested or unsigned without an error: `subsystem.build-release`, "Sharp edges".
 - FTP sends credentials in clear text; no FTPS flag was seen (`ftp.rs:126`).
 
 ## Leaves
 
 - `architecture/signpath.md`: load when signing, `.signpath/` or the signing steps change.
-- `architecture/github-actions.md`: load when a workflow, its token or its triggers change.
 - `legal/user-data-transmission.md`: load when a change sends something about the user off the PC.
 - `legal/index.md`: load when a question turns on a law, a licence or outside terms.
 
@@ -109,6 +108,8 @@ All 2026-12-21, from static reading, not reproduced. Severity not assessed.
 
 - `crosscut.data-integrity`: archive containment and file-operation invariants.
 - `subsystem.process-boundaries`: roles and compatibility rules of the separate programs.
-- `subsystem.core-data`: Ferry and archive engines.
-- `subsystem.build-release`: workflows, tokens, dependency gate.
+- `subsystem.app-features`: updates, add-ons and every connection.
+- `subsystem.archives`, `subsystem.ferry`: the engines that read what others made or sent.
+- `subsystem.build-release`: workflows, tokens, dependency gate; with `expertise.github-actions` when a
+  workflow changes.
 - `method.security-controls`: the general controls behind a new boundary.

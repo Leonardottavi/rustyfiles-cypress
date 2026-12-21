@@ -2,8 +2,10 @@
 id: root
 tier: 2
 kind: root
+repo: crates
 title: rustyfiles — a Rust file manager for Windows, with macOS and Linux work in the tree
 owns:
+  - root.menu
   - root.identity
   - root.subsystem-map
   - root.contribution-boundary
@@ -14,6 +16,10 @@ peers:
   - subsystem.windows-integration
   - subsystem.process-boundaries
   - subsystem.core-data
+  - subsystem.settings
+  - subsystem.interface-texts
+  - subsystem.archives
+  - subsystem.ferry
   - subsystem.media
   - subsystem.cross-platform
   - subsystem.build-release
@@ -24,18 +30,20 @@ peers:
 artifacts:
   - product/requirements.md
   - plans/objectives.md
+  - plans/adopted-instructions.md
   - api/README.md
-  - api/cli.md
-  - api/local-ipc.md
-  - api/web-endpoints.md
+  - specs/index.md
+  - plans/grill.md
+  - sources/index.md
   - prompts/README.md
   - evaluations/README.md
 load_when:
   - "what is rustyfiles, project overview, repository map, where does this live"
   - "which crate owns this, which subsystem, codebase tour, onboarding"
   - "upstream pull request, fork, contribution rules, branch for upstream"
+  - "open findings, known problems, plan of record, is there a spec for this"
   - "product requirements, objectives, roadmap, non-goals"
-est_tokens: 780
+est_tokens: 960
 ---
 
 # rustyfiles
@@ -51,7 +59,9 @@ Windows app's code. MIT licensed. What it is for: `product/requirements.md`.
 - **Contribution rules live in `AGENTS.md`** (repository root), the project
   team's own file; where it and `CONTRIBUTING.md` differ, `AGENTS.md` is the
   stricter. Read it before changing code: this graph links to it and does not
-  restate it.
+  restate it. Rules an agent breaks most easily: never run `cargo fmt`; one
+  change per pull request; nothing waits on the interface thread; try the app
+  only in a copy with its own settings.
 - **`origin` is a fork.** Upstream is `gelenmedya/rustyfiles`; `AGENTS.md`
   says to work from today's upstream `main`, not the fork's.
 - **Tool files stay out of upstream pull requests** (`AGENTS.md`, "What goes
@@ -64,13 +74,20 @@ Windows app's code. MIT licensed. What it is for: `product/requirements.md`.
 
 ### Subsystem map
 
+A task that names a crate path without a node of its own lands here: open the
+node this map names for it.
+
 | Node | Paths |
 |---|---|
 | `subsystem.app-ui` | `crates/rf-app` interface, `themes/`, `themes.json` |
 | `subsystem.app-features` | `crates/rf-app` behaviour: operations, search, DirectLook, updates, add-ons |
 | `subsystem.windows-integration` | `crates/rf-win`, `crates/rf-startup`, `crates/rf-glass` |
 | `subsystem.process-boundaries` | `crates/rf-dialog`, `rf-shellguard`, `rf-elevate`, `rf-launcher` |
-| `subsystem.core-data` | `crates/rf-core`, `rf-archive`, `rf-nearby`, `rf-settings`, `rf-i18n`, `rf-convert` |
+| `subsystem.core-data` | `crates/rf-core`, `crates/rf-convert` |
+| `subsystem.settings` | `crates/rf-settings`, and the rules for a new setting |
+| `subsystem.interface-texts` | `crates/rf-i18n`, `crates/rf-app/locales`, `i18n_en.rs` |
+| `subsystem.archives` | `crates/rf-archive` |
+| `subsystem.ferry` | `crates/rf-nearby` |
 | `subsystem.media` | `crates/rf-player`, `rustdecoder`, `rf-jxl`, `tools/gpustress`, `fuzz/` |
 | `subsystem.cross-platform` | `macos/`, `crates/rf-mac`, `crates/rf-linux`, `packaging/linux` |
 | `subsystem.build-release` | workspace manifests, `vendor/`, `.github/`, `packaging/`, `scripts/`, `tools/` |
@@ -81,11 +98,12 @@ app-ui, what an action does goes to app-features.
 ## Leaves
 
 - `product/requirements.md`: load when deciding what the product should do, or for whom
+- `plans/adopted-instructions.md`: load when asking what became of the earlier `CLAUDE.md`
 - `plans/objectives.md`: load when a task touches the goal of replacing Explorer
-- `api/README.md`: load when looking for any observed contract; it lists the rest
-- `api/cli.md`: load when adding or calling a command-line flag of `rustyfiles.exe`
-- `api/local-ipc.md`: load when a pipe, event or helper protocol changes
-- `api/web-endpoints.md`: load when a catalogue file or web request changes shape
+- `api/README.md`: load when looking for an observed contract and its owner
+- `specs/index.md`: load when asking whether a behaviour has a spec
+- `plans/grill.md`: load when looking for open findings or resuming work
+- `sources/index.md`: load when checking where an outside claim came from
 - `prompts/README.md`, `evaluations/README.md`: load when asked about AI features (none found)
 
 ## Sharp edges

@@ -16,6 +16,7 @@ peers:
   - subsystem.app-features
   - subsystem.windows-integration
   - subsystem.core-data
+  - subsystem.archives
   - subsystem.cross-platform
 artifacts:
   - best-practices/file-management.md
@@ -111,5 +112,6 @@ RAR files are created only through an installed WinRAR.
 - `crosscut.data-integrity`: before changing any code that writes, moves or deletes.
 - `subsystem.windows-integration`: threads and the shell engine's needs.
 - `subsystem.app-features`: the flow from command to card.
-- `subsystem.core-data`: archive formats, rename and organizer rules.
+- `subsystem.core-data`: rename and organizer rules.
+- `subsystem.archives`: archive formats, engines and extraction.
 - `subsystem.cross-platform`: the other two systems.

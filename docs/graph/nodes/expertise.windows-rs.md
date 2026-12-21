@@ -16,8 +16,8 @@ libraries:
   - windows-rs
 artifacts:
 load_when:
-  - "windows-rs, windows crate, windows-core, implement macro, com object in rust, raw com pointer"
-  - "win32 call, winrt call, hresult, pcwstr, vtable, windows feature flag, windows-registry"
+  - "windows-rs, windows crate, windows-core, implement macro"
+  - "win32 binding, winrt binding, hresult, pcwstr, vtable, windows-registry"
 est_tokens: 520
 ---
 

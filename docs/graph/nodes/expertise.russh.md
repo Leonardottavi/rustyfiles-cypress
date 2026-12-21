@@ -18,9 +18,7 @@ libraries:
   - russh
 artifacts:
 load_when:
-  - "russh, russh crate, russh-sftp, sftp, ssh, ssh key, sftp host key, known_hosts"
-  - "sftp folder, sftp upload, sftp download, sftp connection, sftp password, sftp server"
-  - "**/sftp.rs"
+  - "russh, russh crate, russh-sftp, sftp, ssh, known_hosts, sftp password, sftp server, sftp connection, sftp login"
 est_tokens: 310
 ---
 

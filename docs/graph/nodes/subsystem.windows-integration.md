@@ -24,6 +24,7 @@ libraries:
   - windows-rs
 artifacts:
   - architecture/windows-platform.md
+  - api/local-ipc.md
   - decisions/adr-0003-static-c-runtime.md
 load_when:
   - "rf-win, rf-glass, rf-startup, Win32 call, COM call"
@@ -32,7 +33,7 @@ load_when:
   - "name index, USN journal, file table, Windows Search"
   - "glass backdrop, screen capture, DirectComposition"
   - "start-up programs, Run key, RunOnce, StartupApproved"
-  - "FTP, SFTP, network place, weather request"
+  - "FTP, SFTP, SFTP folder, FTP place, network place, weather request"
 est_tokens: 1300
 ---
 
@@ -74,8 +75,8 @@ of them breaks that crate, and a change reaches its binary.
 | `default_fm_undo.rs`, `dialog_reg.rs` | `rf-launcher` (`rustyfiles-open`) |
 | `sftp.rs`, `tr.rs`, `docs/`, `search/matcher.rs` | `rf-linux` |
 
-A new `rf_win::` item used by rf-app also needs a counterpart in `crates/rf-linux`, which stands in
-for rf-win on Linux; the Windows build stays green without it.
+A new `rf_win::` item used by rf-app also needs a twin in `crates/rf-linux`
+(`cross-platform.shared-type-rule` in `subsystem.cross-platform`).
 
 ## Sharp edges
 
@@ -83,8 +84,7 @@ All 2026-12-21, from static reading, not reproduced.
 
 - Release builds use `panic = "abort"`: rf-glass's panic catch works in debug and test only, and
   `catch_unwind` around a decoder catches nothing.
-- `rotate.rs:140` calls `ReplaceFileW` without a backup and deletes the temporary on any error; see
-  `crosscut.data-integrity`.
+- `rotate.rs` can lose a picture: `crosscut.data-integrity`, "Sharp edges".
 - A low-level keyboard hook callback must not lock, allocate, log or touch COM
   (`winkey/layer.rs:4-7`; a test scans the source). Windows drops a slow hook silently.
 - The glass fallback mode hides marked windows from screenshots and screen sharing (`rf-glass/src/lib.rs`).
@@ -106,6 +106,7 @@ All 2026-12-21, from static reading, not reproduced.
 
 - `architecture/windows-platform.md`: load when you need the Windows versions, what differs by
   architecture, or every place the app writes to the registry and other OS state.
+- `api/local-ipc.md`: load when the hand-over, single-instance or state pipe changes.
 - `decisions/adr-0003-static-c-runtime.md`: load when linker flags or the C runtime change.
 
 ## Neighbours
@@ -113,5 +114,7 @@ All 2026-12-21, from static reading, not reproduced.
 - `domain.shell-integration`: default file manager, dialogs, shell replacement.
 - `domain.file-management` and `crosscut.data-integrity`: before changing a file operation.
 - `subsystem.process-boundaries`: the programs that link or compile this code.
+- `subsystem.app-features`: the callers.
+- `crosscut.trust-boundaries`: pipes, SFTP host keys, registry values another program can touch.
 - `subsystem.cross-platform`: rf-linux mirrors this API.
 - `expertise.windows-rs`: binding-level COM and `unsafe` rules.

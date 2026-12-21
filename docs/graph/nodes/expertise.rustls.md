@@ -12,7 +12,7 @@ requires:
 peers:
   - expertise.quinn
   - expertise.ureq
-  - subsystem.core-data
+  - subsystem.ferry
   - crosscut.trust-boundaries
 composes:
 libraries:
@@ -21,7 +21,6 @@ artifacts:
 load_when:
   - "rustls, rustls crate, certificate verifier, self-signed certificate, mutual tls, crypto provider, webpki"
   - "certificate fingerprint, pairing code, rcgen, aws-lc-rs, ring backend"
-  - "**/tls.rs, **/identity.rs"
 est_tokens: 270
 ---
 

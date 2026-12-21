@@ -2,32 +2,31 @@
 id: subsystem.app-ui
 tier: 2
 kind: subsystem
-title: app-ui — the GPUI interface of rf-app (windows, views, settings pages, dock, themes, texts)
+title: app-ui — the GPUI interface of rf-app (windows, views, dock, themes)
 repo: crates/rf-app/src/workspace.rs
 owns:
   - app-ui.menu
   - app-ui.window-map
-  - app-ui.settings-ui-rules
-  - app-ui.text-rules
   - app-ui.theme-rules
 requires:
   - expertise.gpui
 peers:
   - subsystem.app-features
   - subsystem.windows-integration
-  - subsystem.core-data
+  - subsystem.settings
+  - subsystem.interface-texts
 artifacts:
   - design/desktop-ui.md
   - design/tokens.md
 load_when:
   - "change a window, a view, a menu or a dialog"
-  - "settings page, add a setting, settings row"
+  - "settings page layout, settings row"
   - "theme, palette, Mica, Acrylic, glass, dark, black"
-  - "translate a text, interface language, i18n, right to left, RTL"
+  - "mirrored layout, right to left"
   - "file list, folder view, tabs, sidebar tree, address bar, preview pane"
-  - "dock island, start panel, desktop view, Alt+Tab switcher"
+  - "dock island, dock icon, dock panel, start panel, desktop view, Alt+Tab switcher"
   - "keyboard shortcut, keymap, focus, screen reader, accessibility"
-est_tokens: 1200
+est_tokens: 1050
 ---
 
 # app-ui
@@ -53,16 +52,8 @@ in `crates/rf-app/src` may belong to either.
 | DirectLook | `look/` (`--directlook`) | own |
 | Open/Save picker | `picker.rs` (`--pick`) | one per request |
 
-**Texts.** User-visible text is Turkish inside `t!("...")`; the English pair goes in `i18n_en.rs`.
-The Turkish literal is the translation key, so editing it orphans every locale. `locales/*.json` is
-the maintainer's; do not edit it. Set the language through rf-app's `i18n::set`, not
-`rf_i18n::set`: only the first also reaches rf-win and rf-archive errors (`i18n.rs:8-11`).
-
-**Settings.** A new `Settings` field must be placed on a page or in a keep list
-(`settings_reset.rs`, test `every_field_is_on_a_page_or_kept_or_named`), is off by default unless it
-fixes something, and has its own switch. A change applies at once and is saved off the UI thread
-(`settings.rs:265`). Private fields are kept out of reset and export (`KEEP_PRIVATE`,
-`PRIVATE_KEYS`).
+**Texts and settings.** A new or changed text follows `subsystem.interface-texts`; a new setting and its
+place on a page follow `subsystem.settings`.
 
 **Colours.** Views take colours from `Palette::for_window` (`theme.rs:271`). `Palette::light()` and
 `dark()` lack material, theme-folder, glass and Explorer overrides.
@@ -73,7 +64,6 @@ fixes something, and has its own switch. A change applies at once and is saved o
 
 All 2026-12-21, from static reading, not reproduced.
 
-- Two dock texts have no English pair and show in Turkish: `dock/hyperisland/view.rs:129-130`.
 - The component root background must stay transparent or Mica disappears (`settings.rs:206`).
 - A shortcut binds before a text input sees the key; the `!Input` predicate protects typing
   (`actions.rs:222-233`).
@@ -90,7 +80,6 @@ All 2026-12-21, from static reading, not reproduced.
 
 - `crates/rf-app/src/theme.rs`, `themes.rs`, `theme_bundle.rs`, `icon_theme.rs`: colours, themes, icons
 - `crates/rf-app/src/actions.rs`, `keymap_editor.rs`: actions and shortcuts
-- `crates/rf-app/src/rtl.rs`, `i18n.rs`, `i18n_en.rs`, `locales/`; engine in `crates/rf-i18n`
 - `themes/`, `themes.json`: shipped and community themes
 
 ## Leaves
@@ -103,4 +92,5 @@ All 2026-12-21, from static reading, not reproduced.
 
 - `subsystem.app-features`: what an action does; cross when the change goes past drawing.
 - `subsystem.windows-integration`: materials, native menus, thumbnails, drag and drop.
-- `subsystem.core-data`: the `Settings` struct, merge-save and the i18n engine.
+- `subsystem.settings`: a setting's value, page and saving.
+- `subsystem.interface-texts`: any text the user reads.

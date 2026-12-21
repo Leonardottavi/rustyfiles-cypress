@@ -119,4 +119,6 @@ All 2026-12-21, from static reading, not reproduced.
 
 - `domain.shell-integration`: what the user gets from these programs, and the ways back.
 - `subsystem.app-features`: the other end of each pipe.
+- `subsystem.windows-integration`: `rf-win` files compiled into the helper and the launcher.
+- `expertise.windows-rs`: COM and `unsafe` rules; read it before a `windows` upgrade.
 - `subsystem.build-release`: signing and packing of these binaries.

@@ -17,7 +17,7 @@ artifacts:
   - best-practices/swift.md
 load_when:
   - "swift code, swift concurrency, swift test, main actor, sendable, swift package"
-  - "macos app, mac app, appkit, nsview, quick look, xctest, self test"
+  - "macos app, appkit, nsview, quick look, xctest, self test"
   - "*.swift"
 est_tokens: 700
 ---

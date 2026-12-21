@@ -18,8 +18,8 @@ libraries:
   - filmcraft
 artifacts:
 load_when:
-  - "filmcraft, filmcraft crate, filmcraft decoder, media decoder, software decoder, preview player, opus decoder"
-  - "crates/rf-player/src/*.rs"
+  - "filmcraft, filmcraft crate, filmcraft decoder, media decoder, software decoder, opus decoder"
+  - "crates/rf-player/*"
 est_tokens: 260
 ---
 

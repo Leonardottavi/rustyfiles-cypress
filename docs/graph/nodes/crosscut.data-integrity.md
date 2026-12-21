@@ -2,13 +2,12 @@
 id: crosscut.data-integrity
 tier: 2
 kind: crosscut
-title: data-integrity — what must never be lost or overwritten, in file operations, archives and saved state
+title: data-integrity — what must never be lost or overwritten, in file operations and saved state
 repo: crates/rf-win/src/fileops.rs
 trust: true
 owns:
   - data-integrity.menu
   - data-integrity.operation-invariants
-  - data-integrity.extraction-invariants
   - data-integrity.state-invariants
   - data-integrity.known-gaps
 requires:
@@ -16,6 +15,9 @@ requires:
 peers:
   - crosscut.trust-boundaries
   - subsystem.windows-integration
+  - subsystem.archives
+  - subsystem.ferry
+  - subsystem.settings
   - subsystem.core-data
   - subsystem.app-features
   - expertise.local-state-files
@@ -24,8 +26,7 @@ artifacts:
 load_when:
   - "data loss, overwrite, lost file, partial copy"
   - "copy verify, move across drives, resume a copy, journal"
-  - "extract an archive safely, zip slip, zip bomb"
-  - "corrupt settings, settings lost, save settings, atomic write"
+  - "corrupt settings, settings lost, damaged state file, atomic write"
   - "crates/rf-win/src/fileops.rs, crates/rf-win/src/engine_guard.rs, crates/rf-win/src/fast*.rs, crates/rf-win/src/recycle*.rs"
   - "crates/rf-win/src/journal.rs, crates/rf-win/src/rotate.rs, crates/rf-win/src/organize.rs, crates/rf-win/src/vfiles.rs, crates/rf-win/src/portable.rs"
   - "crates/rf-archive/**, crates/rf-settings/**, crates/rf-linux/src/ops.rs"
@@ -35,7 +36,7 @@ load_when:
   - "crates/rf-core/src/rename.rs, crates/rf-core/src/recycle_bin.rs, crates/rf-core/src/freedesktop_trash.rs, crates/rf-core/src/tags.rs"
   - "crates/rf-core/src/organize/**, crates/rf-core/src/desktop/store.rs, crates/rf-convert/src/lib.rs"
   - "crates/rf-nearby/src/transfer.rs, crates/rf-nearby/src/trust.rs, crates/rf-nearby/src/identity.rs"
-est_tokens: 1400
+est_tokens: 1300
 ---
 
 # data-integrity
@@ -65,19 +66,13 @@ The app answers "yes" to every engine question on a recycle (`recycle_flags`), s
 not take must be set aside before the engine sees them. `FOF_WANTNUKEWARNING` was measured by the
 project and changes nothing.
 
-**Archives** (`crates/rf-archive/src/lib.rs`).
-- `sanitize` refuses absolute names, `..`, NUL and names that are only dots or spaces. It rewrites
-  characters Windows forbids and device names.
-- `unlinked` stops a member from being written through a link inside the destination.
-- An existing file is kept (`name (2)`) unless the user chose Replace (`Taken`).
-- `Options::max_bytes` bounds what is written. `None` means no limit and is only for an extraction the
-  user asked for. Automatic extraction must set it (`archive_view.rs:964`).
-- An edit of an archive writes a `.part` file and renames it.
-
-**Ferry.** A file keeps the name `.ferrying` until its BLAKE3 hash matches.
+**Archives and Ferry.** Extraction stays inside the destination and never overwrites unasked: the
+invariants are `archives.extraction-invariants` in `subsystem.archives`. A received item is staged until
+its hash matches: `subsystem.ferry`.
 
 **Saved state.**
-- One process must not undo another's settings change; the write rule is in `subsystem.core-data`.
+- One process must not undo another's settings change; the write rule is `settings.write-rule` in
+  `subsystem.settings`.
 - A versioned store (`organizer.json`, `desktop-layout.json`) with a newer version is never replaced
   by an empty one.
 - An unreadable file is set aside before a store starts empty. The helpers, formats and locations are
@@ -95,13 +90,7 @@ All 2026-12-21, from static reading, not reproduced.
   `identity.rs:24` makes a new identity if either key file cannot be read. Both lose all pairings.
   `crates/rf-app/src/hd_history.rs:42-56` (download history) and
   `macos/Sources/RustyFiles/Bookmarks.swift:76-90` (all Mac bookmarks) read a damaged file the same way.
-- `max_bytes` lives in a thread-local: a writer on another thread must be handed the limit
-  (`rf-archive/src/lib.rs:1183,1739`).
 - A plain copy is not verified by default (`copy_verify` is off, `rf-settings/src/lib.rs:2695`).
-- Two archive members can want one name after rewriting or by letter case; the second then becomes
-  `name (2)` (inferred from `unique_path`).
-- The pinned 7z library lacks later upstream size and link hardening. Whether our checks cover it is
-  not audited; see `libraries/sevenz-rust2.md`.
 - Undo is in memory. Undo of a delete needs the item to be in the bin still.
 
 ## Leaves
@@ -112,6 +101,9 @@ All 2026-12-21, from static reading, not reproduced.
 
 - `domain.file-management`: which engine runs an operation (loaded with this node).
 - `subsystem.windows-integration`: threads and the shell engine.
-- `subsystem.core-data`: archive, organizer and settings engines.
+- `subsystem.archives`, `subsystem.ferry`, `subsystem.settings`: the engines that write what they receive
+  or save.
+- `subsystem.core-data`: rename and organizer rules, and the converter.
+- `subsystem.app-features`: the code that starts these operations.
 - `expertise.local-state-files`: the general rules for writing a state file.
 - `crosscut.trust-boundaries`: hostile archives and peers.

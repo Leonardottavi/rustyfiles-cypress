@@ -11,7 +11,7 @@ requires:
   - expertise.rust
 peers:
   - expertise.quinn
-  - subsystem.core-data
+  - subsystem.ferry
   - crosscut.trust-boundaries
 composes:
 libraries:
@@ -19,8 +19,6 @@ libraries:
 artifacts:
 load_when:
   - "mdns-sd, mdns-sd crate, mdns daemon, mdns, dns-sd, bonjour, zeroconf, service discovery, device discovery, service daemon"
-  - "find devices, nearby devices"
-  - "**/discovery.rs"
 est_tokens: 270
 ---
 

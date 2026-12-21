@@ -17,6 +17,9 @@ peers:
   - subsystem.windows-integration
   - subsystem.process-boundaries
   - subsystem.core-data
+  - subsystem.archives
+  - subsystem.ferry
+  - subsystem.settings
   - domain.file-management
   - crosscut.trust-boundaries
   - crosscut.data-integrity
@@ -27,6 +30,7 @@ artifacts:
   - api/cli.md
   - api/web-endpoints.md
   - architecture/rustyfiles-web.md
+  - legal/user-data-transmission.md
   - decisions/adr-0001-vendored-velopack.md
   - decisions/adr-0002-ring-not-aws-lc.md
 load_when:
@@ -35,10 +39,9 @@ load_when:
   - "HyperSearch, quick search, quick jump, command palette"
   - "DirectLook, preview viewer, space bar preview"
   - "check for updates, update channel, installer hooks"
-  - "add-on, add-on store, theme store, HyperDownload"
+  - "add-on, add-on store, theme store, install an add-on, HyperDownload"
   - "speed test, share link, outbound connection, proxy"
-  - "converter, convert a file, helper process"
-  - "Ferry in the app, send to another computer"
+  - "converter window, helper process"
 est_tokens: 1100
 ---
 
@@ -66,10 +69,14 @@ and a thread per operation → `rf_win::fileops`. `undo.rs` keeps the app's own 
 in memory, lost at exit. Which engine runs is `domain.file-management`; what may never be lost is
 `crosscut.data-integrity`.
 
-**Connections.** Every host the app contacts, with its trigger and default, is in
-`api/web-endpoints.md`. Shared proxy and certificate handling is in `addons.rs` `agent_with`; use it
-for a new connection, list the host there, and check that `PRIVACY.md` still holds.
-`addons.json` and `themes.json` are read from `main`: a merge reaches users without a release.
+**Connections.** Every host the app contacts, with its trigger and default, is in the table of
+`legal/user-data-transmission.md`; the formats are in `api/web-endpoints.md`. Shared proxy and
+certificate handling is in `addons.rs` `agent_with`; use it for a new connection, add the host to that
+table, and check that `PRIVACY.md` still holds. The add-on and theme lists are live files: see
+`subsystem.build-release` before changing one.
+
+**Add-ons.** `addons.rs` downloads a file, compares its SHA-256 with the list's entry and refuses a
+difference (`:799`). What that check does and does not prove is in `crosscut.trust-boundaries`.
 
 **Isolation switches.** `RUSTYFILES_CONFIG_DIR` moves the settings and also turns off update checks,
 registry re-pointing and the state API. `RUSTYFILES_MULTI_INSTANCE=1` turns off handover, the search
@@ -97,7 +104,8 @@ All 2026-12-21, from static reading, not reproduced.
 ## Leaves
 
 - `api/cli.md`: load when a command-line flag or start mode is added, changed or called.
-- `api/web-endpoints.md`: load when anything contacts the network.
+- `api/web-endpoints.md`: load when a catalogue file or a web request changes shape.
+- `legal/user-data-transmission.md`: load when a connection is added or what it sends changes.
 - `architecture/rustyfiles-web.md`: load when the speed-test link or the website contract is touched.
 - `decisions/adr-0001-vendored-velopack.md`: load when Velopack is updated or patched.
 - `decisions/adr-0002-ring-not-aws-lc.md`: load when ureq, rustls, russh or quinn is updated.
@@ -106,5 +114,6 @@ All 2026-12-21, from static reading, not reproduced.
 
 - `subsystem.windows-integration`: the Win32 side of every operation.
 - `subsystem.process-boundaries`: picker pipe, elevated helper, guard exit codes.
-- `subsystem.core-data`: archive, Ferry, converter and settings engines.
+- `subsystem.archives`, `subsystem.ferry`, `subsystem.settings`, `subsystem.core-data`: the engines behind
+  the actions.
 - `crosscut.trust-boundaries`: updates, add-ons, pipes; cross before changing any of them.

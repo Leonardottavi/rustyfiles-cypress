@@ -30,13 +30,12 @@ Every request that reaches a server also shows it the sender's IP address.
 
 ### Speed-test payload
 
-`share_payload` (`rf-app/src/bench_view.rs:305`) builds JSON with the app
-version, the time of the test, the CPU, RAM, disk, Windows version and core
-count, the measured times, and the names and versions of the compared file
-managers. The code comment says the result is stored on the site. If the site
-does not answer in 5 seconds, the same payload is encoded in the link itself
-(`share_link`, `:402`). The X, WhatsApp, Reddit and LinkedIn buttons put the
-link in an address opened in the browser.
+The fields, and the long link used when the site does not answer, are in
+`architecture/rustyfiles-web.md`. For the user it means that the app version, a
+description of the machine, the results and the names and versions of the
+compared file managers leave the PC; a code comment says the site stores them.
+The X, WhatsApp, Reddit and LinkedIn buttons put the link in an address opened
+in the browser.
 
 ## Checked and not found
 

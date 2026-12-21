@@ -11,7 +11,7 @@ requires:
   - expertise.rust
 peers:
   - expertise.zip
-  - subsystem.core-data
+  - subsystem.archives
   - crosscut.data-integrity
   - crosscut.trust-boundaries
 composes:
@@ -19,8 +19,7 @@ libraries:
   - sevenz-rust2
 artifacts:
 load_when:
-  - "sevenz-rust2, sevenz-rust2 crate, sevenz-rust2 archive, sevenz, 7zip, 7-zip, solid block, lzma2, .7z"
-  - "*.7z, crates/rf-archive/src/*"
+  - "sevenz-rust2, sevenz-rust2 crate, sevenz, 7zip, solid block, lzma2, .7z"
 est_tokens: 260
 ---
 

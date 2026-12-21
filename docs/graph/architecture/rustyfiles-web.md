@@ -19,7 +19,8 @@ The add-on and theme catalogues are not on this site. They are files on `main`, 
 - Sent only from the result window's share and copy buttons (`with_link`), once per result; the answer
   is kept for that result.
 - Payload (`share_payload`, `:305`): format version, app version, time, machine (`cpu`, `ram`, `disk`,
-  `os`, `cores`) and the measured times. No user name, computer name or path was seen in it.
+  `os`, `cores`), the measured times, and the names and versions of the compared file managers. No user
+  name, computer name or path was seen in it.
 - Accepted answer: status 200 with a `url` that starts with `https://rustyfiles.com/r/` and is at most
   16 characters longer than that. The check keeps a wrong answer from becoming the user's link.
 - **Fallback:** any other outcome gives the long link, which carries the whole payload in the address

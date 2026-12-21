@@ -19,9 +19,9 @@ libraries:
   - velopack
 artifacts:
 load_when:
-  - "velopack, velopack crate, velopack update, vpk pack, update check, update download, apply an update, delta update, release feed"
-  - "install hook, uninstall hook, update hook, execution stub"
-  - "vendor/velopack/*, **/installer.rs, **/updates.rs, **/vpk-sign.ps1"
+  - "velopack, velopack crate, vpk pack, apply an update, delta update, release feed"
+  - "uninstall hook, update hook, execution stub"
+  - "vendor/velopack/*, **/updates.rs, **/vpk-sign.ps1"
 est_tokens: 340
 ---
 

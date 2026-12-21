@@ -53,16 +53,19 @@ where node ownership and this table outrank it.
 | "What is this? Where does X live?" | `root` |
 | "Who should do this?" | `method.delegation`, then the agent it names |
 | Preparing a pull request for upstream | `root`, then `AGENTS.md` at the repository root |
-| Windows, views, Settings pages, themes, translation of the interface | `subsystem.app-ui` · `expertise.gpui` |
+| Windows, views, themes, the Dock's look | `subsystem.app-ui` · `expertise.gpui` |
+| A new setting, a Settings page, where a setting comes from | `subsystem.settings` |
+| A text the user reads, its translation, right to left | `subsystem.interface-texts` |
 | What an action does: file operations, search, DirectLook, updates, add-ons | `subsystem.app-features` |
 | A Win32, COM or shell call; the Dock, tray, desktop or start-up code | `subsystem.windows-integration` · `expertise.windows-rs` · `expertise.windows-platform` |
 | The Open/Save dialog DLL, shell guard, administrator helper, launchers | `subsystem.process-boundaries` · `crosscut.trust-boundaries` |
-| Settings and other saved files | `subsystem.core-data` · `expertise.local-state-files` |
-| Archives | `subsystem.core-data` · `expertise.zip` · `expertise.sevenz-rust2` |
-| Ferry, sending files between devices | `subsystem.core-data` · `expertise.quinn` · `expertise.rustls` · `expertise.mdns-sd` |
+| Saved files other than settings | `expertise.local-state-files` · `crosscut.data-integrity` |
+| Archives | `subsystem.archives` · `expertise.zip` · `expertise.sevenz-rust2` |
+| Ferry, sending files between devices | `subsystem.ferry` · `expertise.quinn` · `expertise.rustls` · `expertise.mdns-sd` |
 | SFTP | `subsystem.windows-integration` · `expertise.russh` |
 | Video, audio, thumbnails of video, fuzz targets | `subsystem.media` · `expertise.filmcraft` |
 | Picture decoding | `expertise.image` |
+| Converters; sort, rename and organizer rules | `subsystem.core-data` |
 | The Mac app or its bridge | `subsystem.cross-platform` · `expertise.swift` · `expertise.uniffi` |
 | Linux | `subsystem.cross-platform` |
 | Anything that copies, moves, deletes or extracts the user's files | `crosscut.data-integrity` · `domain.file-management` |
@@ -71,7 +74,6 @@ where node ownership and this table outrank it.
 | An HTTP request or a new host | `subsystem.app-features` · `expertise.ureq` |
 | "How do I build or test this?" | `subsystem.build-release` · `expertise.rust` |
 | Release, CI, signing, packaging, dependencies | `subsystem.build-release` · `expertise.github-actions` · `expertise.velopack` |
-| "Where does this setting come from?" | `subsystem.core-data` |
 
 ## Method — how we work (machinery nodes, pre-filled; keep as installed)
 
@@ -144,7 +146,11 @@ Token costs are each node's own `est_tokens`; `graph-lint.py --plan` sums them.
 | `subsystem.app-features` | `crates/rf-app` | behaviour behind the interface |
 | `subsystem.windows-integration` | `crates/rf-win`, `rf-startup`, `rf-glass` | everything that talks to Windows |
 | `subsystem.process-boundaries` | `crates/rf-dialog`, `rf-shellguard`, `rf-elevate`, `rf-launcher` | code in other or separate processes |
-| `subsystem.core-data` | `crates/rf-core`, `rf-archive`, `rf-nearby`, `rf-settings`, `rf-i18n`, `rf-convert` | shared rules and formats |
+| `subsystem.core-data` | `crates/rf-core`, `rf-convert` | shared rules, converters |
+| `subsystem.settings` | `crates/rf-settings` | every setting: value, page, saving |
+| `subsystem.interface-texts` | `crates/rf-i18n`, `crates/rf-app/locales` | texts and translations |
+| `subsystem.archives` | `crates/rf-archive` | archive engines and extraction rules |
+| `subsystem.ferry` | `crates/rf-nearby` | sending files between devices |
 | `subsystem.media` | `crates/rf-player`, `rustdecoder`, `rf-jxl`, `tools/gpustress`, `fuzz/` | playback and decoders |
 | `subsystem.cross-platform` | `macos/`, `crates/rf-mac`, `crates/rf-linux`, `packaging/linux` | macOS and Linux |
 | `subsystem.build-release` | manifests, `vendor/`, `.github/`, `packaging/`, `scripts/` | build, CI, release |

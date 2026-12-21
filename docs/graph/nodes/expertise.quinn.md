@@ -12,7 +12,7 @@ requires:
 peers:
   - expertise.rustls
   - expertise.mdns-sd
-  - subsystem.core-data
+  - subsystem.ferry
   - crosscut.trust-boundaries
 composes:
 libraries:
@@ -20,8 +20,6 @@ libraries:
 artifacts:
 load_when:
   - "quinn, quinn crate, quic, quic stream, quic transport, flow control"
-  - "ferry transfer, ferry connection, nearby transfer"
-  - "**/transfer.rs, **/proto.rs, **/tls.rs"
 est_tokens: 270
 ---
 

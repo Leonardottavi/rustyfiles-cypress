@@ -19,9 +19,9 @@ libraries:
   - image
 artifacts:
 load_when:
-  - "image crate, imagereader, image decoder, dynamicimage, decode a picture, picture decoder, exif orientation"
+  - "image crate, imagereader, dynamicimage, decode a picture, picture decoding, exif orientation"
   - "animated gif, apng, webp, avif"
-  - "**/look/decode.rs, **/picture*.rs"
+  - "**/picture*.rs"
 est_tokens: 270
 ---
 
