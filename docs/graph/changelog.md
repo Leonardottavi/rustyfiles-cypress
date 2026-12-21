@@ -96,8 +96,8 @@ These are defects of the seed. They are described in
 
 ## Files changed
 
-Only `docs/graph/`, `.cypress/coverage.json`, `.cypress/seed.json` and `.gitignore` carry growth's work, in
-checkpoint commits after the baseline `7be89bf9`; `git log --name-status 7be89bf9..HEAD` lists every path.
+Only `docs/graph/`, `.cypress/coverage.json`, `.cypress/seed.json` carry growth's work, in
+checkpoint commits after the baseline `7be89bf9` (which holds the seed and a `.gitignore` entry); `git log --name-status 7be89bf9..HEAD` lists every path.
 No application code, manifest, CI file or test changed. Nothing was pushed.
 
 ## Routing attribution
