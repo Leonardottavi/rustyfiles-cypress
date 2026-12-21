@@ -5,6 +5,7 @@ source shows on 2026-12-21, not a target. Read statically: no window was opened,
 reader or contrast theme was tried. Paths are relative to `crates/rf-app/src/`.
 
 - Token names, values and measured contrast: [`tokens.md`](tokens.md).
+- Looking at a change in a real window: `skill.review-rendered-ui`.
 - Code structure and ownership: `subsystem.app-ui`. Framework rules: `expertise.gpui`.
 - Standards: [Windows accessibility guidance](../sources/normalized/desktop-ui-windows.md),
   [WCAG 2.2 for desktop software](../sources/normalized/desktop-ui-wcag.md).

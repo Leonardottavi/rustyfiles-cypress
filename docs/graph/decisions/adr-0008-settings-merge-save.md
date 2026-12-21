@@ -49,3 +49,10 @@ by all processes.
 
 Note, 2026-12-21: the rule for new code moved to `subsystem.settings` (`settings.write-rule`) when
 `subsystem.core-data` was split. The decision is unchanged.
+
+## Correction, 2026-12-21
+
+"Consequences" calls theme appearance an exception to unknown keys surviving a save. It is not: the value stays in
+the file, unless the older build changes it. The exception is about reading. An older build does not read a saved
+appearance that holds a key it does not know (`subsystem.settings`, "Sharp edges"; from the merge rule, not tried).
+The decision is unchanged.

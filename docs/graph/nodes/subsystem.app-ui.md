@@ -15,6 +15,7 @@ peers:
   - subsystem.windows-integration
   - subsystem.settings
   - subsystem.interface-texts
+  - skill.review-rendered-ui
 artifacts:
   - design/desktop-ui.md
   - design/tokens.md
@@ -75,7 +76,7 @@ All 2026-12-21, from static reading, not reproduced.
   (test at `themes_market.rs:163`).
 - No Windows High Contrast handling was found (search of `crates/`).
 - Interface tests check pure functions; no `gpui::test` was found. A visible change needs a look at a
-  real window in a copy with its own settings (`AGENTS.md`, "Building and trying").
+  real window in a copy with its own settings: `skill.review-rendered-ui` has the steps.
 
 ## Where the code is
 
@@ -91,6 +92,7 @@ All 2026-12-21, from static reading, not reproduced.
 
 ## Neighbours
 
+- `skill.review-rendered-ui`: load before reporting a visible change as done.
 - `subsystem.app-features`: what an action does; cross when the change goes past drawing.
 - `subsystem.windows-integration`: materials, native menus, thumbnails, drag and drop.
 - `subsystem.settings`: a setting's value, page and saving.

@@ -106,7 +106,8 @@ From static reading on 2026-12-21, not reproduced:
   installer is not (`README.md:457`).
 - The x64 CI release build covers `rf-app` and `rf-dialog` only. `cache.yml` adds
   `rf-shellguard` and `rf-elevate`, on `main` and only when its cache misses. So
-  `rf-launcher` first builds for x64 in release mode at release time.
+  `rf-launcher` first builds for x64 in release mode at release time, unless someone
+  runs `sign-test.yml` by hand before the release (`sign-test.yml:34`).
 - `release.yml` gives `contents: write` to every job. `sign-test.yml` uses
   movable action refs beside a secret.
 - The `vpk` tool, the `velopack` pin and `vendor/velopack` must move together.

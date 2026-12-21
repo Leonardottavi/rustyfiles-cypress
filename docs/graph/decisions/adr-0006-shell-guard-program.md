@@ -47,3 +47,12 @@ have the `Shell` value set, because the program it names must keep existing.
 ## References
 
 - `crates/rf-shellguard/src/lib.rs`, `crates/rf-shellguard/Cargo.toml`, `docs/design/shell-host.md`
+
+## Correction, 2026-12-21
+
+"Consequences" says that the parts that change Windows are not run by a test. One unit test does write to the
+real registry: `the_mark_is_explorers_key_for_the_session_and_it_is_there_afterwards`
+(`crates/rf-shellguard/src/win/procs.rs:509`) calls `mark_startup_run`, which creates the volatile key
+`Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\<session>\RunStuffHasBeenRun` under the
+user's `HKCU`. A signed-in session normally has the key already (comment in the test), and it goes with the
+session. The decision is unchanged.

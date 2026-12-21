@@ -32,7 +32,7 @@ load_when:
   - "shell guard, watchdog, crash loop"
   - "named pipe between processes, pick pipe, process map"
   - "launcher, rustyfiles-open, directlook.exe"
-est_tokens: 1700
+est_tokens: 1800
 ---
 
 # process-boundaries
@@ -71,7 +71,8 @@ fault is costly.
 
 **Shell guard.**
 - `machine` is a pure state machine, tested through `fakes`. Only `win/` changes Windows. Its processes, escape
-  event and host link are tested for real, on harmless children and events (`tests/real_*.rs`).
+  event and host link are tested for real, on harmless children and events (`tests/real_*.rs`). One unit test
+  writes to the real registry (Sharp edges).
 - It deletes the `Shell` value and never writes it.
 - An unknown argument is ignored, not fatal: Winlogon must not be left without a shell.
 - Crash loop: 3 crashes in 60 s, 2 under 3 s each, or 6 in 10 min bring Explorer back
@@ -96,6 +97,9 @@ All 2026-12-21, from static reading, not reproduced.
 - Most `win/` files in the guard are marked "NOT RUN by the author"; for the parts the `real_*.rs` tests cover
   that is out of date. Never run the rest (registry, hotkey, taskbar, work area, starting Explorer) in a test or
   a build session; use `--check`, `--dry-run` or `--test-shell`.
+- One guard unit test writes to the user's real `HKCU`: `startup_mark_tests` (`win/procs.rs:507`) calls
+  `mark_startup_run`, which creates the volatile key `...\Explorer\SessionInfo\<session>\RunStuffHasBeenRun`.
+  A signed-in session normally has it already, and it goes with the session.
 - `cargo test -p rf-app -p rf-win -p rf-core` skips all four crates.
 
 ## Where the code is

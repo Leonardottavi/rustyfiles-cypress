@@ -42,6 +42,33 @@ documentation. None was run during growth.
 | `tools/make_icon.py`, `tools/make_wordmark.py`, `tools/splash/make_splash.py` | make the icon, wordmark and splash images | not read further |
 | `macos/build.sh`, `macos/tools/*`, `packaging/linux/build-*.sh` | build and package for macOS and Linux | only on that system (`subsystem.cross-platform`) |
 
+## Blueprint, not built
+
+A blueprint describes a tool that nobody has written. There is nothing to run.
+
+| Blueprint | Card | What it would do here | State |
+|---|---|---|---|
+| test-hygiene-lint | [`test-hygiene-lint.md`](test-hygiene-lint.md) | read the Rust tests without running them and report four smells: identical bodies, the same expensive call repeated, expensive setup in each test, and a missing precondition that hides a check | not built; placed from the seed corpus on 2026-12-21 by the owner's choice |
+
+What the card means in this repository, for whoever builds it:
+
+- **Where the tests are.** Mostly inline `#[cfg(test)]` modules beside the code in
+  `crates/*/src`, some in files of their own such as `machine_tests.rs`, and some
+  in `crates/*/tests/`. Scanning only `tests/` folders would miss most of them.
+- **Setup.** Rust's built-in test harness has no setup hook. Look for helper
+  functions that the test bodies call.
+- **Skips.** That harness has no skip call either. A guarded test prints a line
+  and returns, so it counts as passed: `can_draw` in `crates/rf-glass/src/tests.rs`
+  does this on CI and on a PC without a graphics adapter. The card's check for
+  "zero skipped" in the report cannot see it; only the source can.
+- **`#[ignore]`** is a different case: the harness reports those as ignored, and
+  many here must stay so because they act on the real PC
+  (`runbooks/verification.md`).
+- A script would belong in `scripts/` or `tools/`. A new dependency needs asking
+  first (`AGENTS.md`). The card's own paths (`skills/`, `protocols/`, `tool-corpus/`,
+  `skill-corpus/`, `library-corpus/`) are the seed's, and the three corpora are not
+  in this repository.
+
 ## Examined and declined
 
 A candidate the close-out examined and did not build, because it has not
