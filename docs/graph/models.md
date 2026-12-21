@@ -63,9 +63,9 @@ line holds the value the owner gave; the settings themselves live in the
 host's configuration (`integrations/claude-code/README.md`, prompt caching),
 and this page records what was chosen and for which billing.
 
-- Billing: `<subscription | usage credits | API key | cloud provider>`
-- Lead cache lifetime: `<default | 1h>`, written by `install.sh claude-code --prompt-cache-ttl 1h`
-- Worker cache lifetime: `<5m | 1h>`, the `subagentPromptCacheTtl` setting the resume guard reads
+- Billing: subscription (owner-stated 2026-12-21)
+- Lead cache lifetime: default (owner-stated 2026-12-21)
+- Worker cache lifetime: 5m (owner-stated 2026-12-21)
 - Token usage: `<on a host other than Claude Code, where the lead reads each spawn's usage JSON for brief.py --tokens>`
 
 ## When a model changes
