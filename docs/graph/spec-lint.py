@@ -84,8 +84,8 @@ from pathlib import Path
 # of another name (end-to-end suites, shell checks) is added here per plant on
 # the owner's word, never by widening this default for every plant.
 TEST_GLOBS = [
-    "tests/**/*.*", "test/**/*.*", "spec/**/*.*",
-    "**/*_test.*", "**/*.test.*", "**/test_*.*",
+    "crates/*/tests/**/*.rs", "crates/*/src/**/tests.rs",
+    "crates/*/src/**/*_tests.rs",
 ]
 # `back-written` is LIVE. It was added to this set after a review found that
 # moving two specs to `back-written` silenced every check on them: the

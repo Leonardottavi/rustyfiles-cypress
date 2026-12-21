@@ -8,7 +8,7 @@
       "slug": "rust",
       "version": "edition 2024",
       "significance": "core",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "Cargo.toml"
       ],
@@ -32,7 +32,11 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/rust-edition-2024.md",
+          "docs/graph/sources/normalized/rust-errors-unsafe-api.md",
+          "docs/graph/sources/normalized/rust-testing.md"
+        ]
       }
     },
     {
@@ -41,7 +45,7 @@
       "slug": "swift",
       "version": "see macos/Package.swift",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "macos/Package.swift"
       ],
@@ -61,7 +65,10 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/swift-api-design.md",
+          "docs/graph/sources/normalized/swift-concurrency-testing.md"
+        ]
       }
     },
     {
@@ -70,7 +77,7 @@
       "slug": "gpui",
       "version": "0.3.0 rf-gpui fork (gpui-kit 1.0.0)",
       "significance": "core",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "Cargo.toml",
         "crates/rf-app/src/lib.rs"
@@ -95,7 +102,10 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/gpui-framework.md",
+          "docs/graph/sources/normalized/gpui-kit-1.0.md"
+        ]
       }
     },
     {
@@ -104,7 +114,7 @@
       "slug": "windows-rs",
       "version": "0.62.2",
       "significance": "core",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "Cargo.toml",
         "crates/rf-win/Cargo.toml"
@@ -125,7 +135,9 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/windows-rs-0.62.md"
+        ]
       }
     },
     {
@@ -134,7 +146,7 @@
       "slug": "velopack",
       "version": "1.2.161 vendored",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "vendor/velopack/VENDORED.md",
         "crates/rf-app/src/installer.rs"
@@ -151,7 +163,10 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/velopack-client-1.2.161.md",
+          "docs/graph/sources/normalized/velopack-packaging-ci.md"
+        ]
       }
     },
     {
@@ -160,7 +175,7 @@
       "slug": "ureq",
       "version": "3.5.1",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-app/Cargo.toml",
         "crates/rf-app/src/addons.rs"
@@ -177,7 +192,9 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/ureq-3.5.md"
+        ]
       }
     },
     {
@@ -186,7 +203,7 @@
       "slug": "quinn",
       "version": "0.11.12",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-nearby/Cargo.toml",
         "crates/rf-nearby/src/lib.rs"
@@ -203,7 +220,9 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/quinn-0.11.md"
+        ]
       }
     },
     {
@@ -212,7 +231,7 @@
       "slug": "rustls",
       "version": "0.23.49",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-nearby/src/identity.rs"
       ],
@@ -228,7 +247,9 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/rustls-0.23.md"
+        ]
       }
     },
     {
@@ -237,7 +258,7 @@
       "slug": "mdns-sd",
       "version": "0.13.11",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-nearby/src/discovery.rs"
       ],
@@ -253,7 +274,9 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/mdns-sd-0.13.md"
+        ]
       }
     },
     {
@@ -262,7 +285,7 @@
       "slug": "russh",
       "version": "0.66.1 (russh-sftp 4.0.0)",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-win/src/sftp.rs"
       ],
@@ -278,7 +301,10 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/russh-0.66.md",
+          "docs/graph/sources/normalized/russh-sftp-4.0.md"
+        ]
       }
     },
     {
@@ -287,7 +313,7 @@
       "slug": "filmcraft",
       "version": "0.8.0 git rev c2f6587",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "Cargo.toml",
         "crates/rf-player/src/source.rs"
@@ -304,7 +330,9 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/filmcraft-c2f6587.md"
+        ]
       }
     },
     {
@@ -313,7 +341,7 @@
       "slug": "image",
       "version": "0.25.10",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "Cargo.toml",
         "crates/rf-convert/Cargo.toml"
@@ -330,7 +358,9 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/image-0.25.10.md"
+        ]
       }
     },
     {
@@ -339,7 +369,7 @@
       "slug": "zip",
       "version": "9.9.0",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-archive/src/convert.rs"
       ],
@@ -355,7 +385,9 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/zip-9.9.0.md"
+        ]
       }
     },
     {
@@ -364,7 +396,7 @@
       "slug": "sevenz-rust2",
       "version": "0.24.2",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-archive/src/convert.rs"
       ],
@@ -380,7 +412,9 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/sevenz-rust2-0.24.2.md"
+        ]
       }
     },
     {
@@ -389,7 +423,7 @@
       "slug": "uniffi",
       "version": "0.32",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-mac/Cargo.toml",
         "crates/rf-mac/src/lib.rs"
@@ -406,7 +440,9 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/uniffi-0.32.md"
+        ]
       }
     },
     {
@@ -415,7 +451,7 @@
       "slug": "serde",
       "version": "1.0.230",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "Cargo.toml"
       ],
@@ -436,7 +472,7 @@
       "slug": "tokio",
       "version": "1.54.2",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-nearby/Cargo.toml"
       ],
@@ -457,7 +493,7 @@
       "slug": "rcgen",
       "version": "0.14.12",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-nearby/src/identity.rs"
       ],
@@ -478,7 +514,7 @@
       "slug": "ring",
       "version": "0.17.14",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-nearby/src/identity.rs"
       ],
@@ -499,7 +535,7 @@
       "slug": "sha2",
       "version": "0.10.9",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-app/src/addons.rs"
       ],
@@ -520,7 +556,7 @@
       "slug": "blake3",
       "version": "1.8.9",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-nearby/src/transfer.rs"
       ],
@@ -541,7 +577,7 @@
       "slug": "rarchive",
       "version": "0.1.2 (project-owned engine)",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-archive/Cargo.toml"
       ],
@@ -562,7 +598,7 @@
       "slug": "tar",
       "version": "0.4.46",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-archive/src/convert.rs"
       ],
@@ -583,7 +619,7 @@
       "slug": "flate2",
       "version": "1.1.11",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-archive/src/edit.rs"
       ],
@@ -604,7 +640,7 @@
       "slug": "zstd",
       "version": "0.14.5",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-archive/src/edit.rs"
       ],
@@ -625,7 +661,7 @@
       "slug": "symphonia",
       "version": "0.5.5",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-convert/src/audio.rs"
       ],
@@ -646,7 +682,7 @@
       "slug": "resvg",
       "version": "0.46.0",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-app/src/brand.rs"
       ],
@@ -667,7 +703,7 @@
       "slug": "syntect",
       "version": "5.3.0",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-app/src/look/viewers/text.rs"
       ],
@@ -688,7 +724,7 @@
       "slug": "mail-parser",
       "version": "1.0.4",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-app/src/look/viewers/email.rs"
       ],
@@ -709,7 +745,7 @@
       "slug": "psd",
       "version": "0.3.5",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-win/src/look/decode.rs"
       ],
@@ -730,7 +766,7 @@
       "slug": "kamadak-exif",
       "version": "0.6.2",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-win/src/look/decode.rs"
       ],
@@ -751,7 +787,7 @@
       "slug": "notify",
       "version": "8.2.2",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-win/src/watch.rs"
       ],
@@ -772,7 +808,7 @@
       "slug": "rayon",
       "version": "1.12.0",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-win/src/search.rs"
       ],
@@ -793,7 +829,7 @@
       "slug": "libc",
       "version": "0.2.191",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-linux/src/collate.rs"
       ],
@@ -814,7 +850,7 @@
       "slug": "hadris-iso",
       "version": "3.0.0-rc.4 (pre-release)",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-archive/src/iso.rs"
       ],
@@ -835,7 +871,7 @@
       "slug": "calamine",
       "version": "0.40.0",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-convert/src/table.rs"
       ],
@@ -856,7 +892,7 @@
       "slug": "toml",
       "version": "0.9.12",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-settings/src/lib.rs"
       ],
@@ -877,7 +913,7 @@
       "slug": "chrono",
       "version": "0.4.46",
       "significance": "incidental",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-app/src/bench_view.rs"
       ],
@@ -898,10 +934,10 @@
       "slug": "windows-platform",
       "version": "Windows 10/11, x64 and ARM64",
       "significance": "core",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
-        "crates/rf-win/src",
-        "crates/rf-shellguard/src",
+        "crates/rf-win/src/lib.rs",
+        "crates/rf-shellguard/src/lib.rs",
         "crates/rf-dialog/src/lib.rs"
       ],
       "expert": {
@@ -924,7 +960,10 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/windows-platform-com-dll.md",
+          "docs/graph/sources/normalized/windows-platform-elevation-pipes.md"
+        ]
       }
     },
     {
@@ -933,7 +972,7 @@
       "slug": "github-actions",
       "version": "hosted runners",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         ".github/workflows/ci.yml",
         ".github/workflows/release.yml"
@@ -954,7 +993,10 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/github-actions-security.md",
+          "docs/graph/sources/normalized/github-actions-release.md"
+        ]
       }
     },
     {
@@ -963,7 +1005,7 @@
       "slug": "local-state-files",
       "version": "TOML/JSON files under the config directory",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-settings/src/lib.rs",
         "crates/rf-nearby/src/trust.rs"
@@ -984,7 +1026,11 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/local-state-files-toml.md",
+          "docs/graph/sources/normalized/local-state-files-serde.md",
+          "docs/graph/sources/normalized/local-state-files-atomic-replace.md"
+        ]
       }
     },
     {
@@ -993,7 +1039,7 @@
       "slug": "rustyfiles-web",
       "version": "not versioned",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-app/src/addons.rs",
         "crates/rf-app/src/bench_view.rs",
@@ -1007,7 +1053,8 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [],
+        "unavailable": "the project's own web service publishes no API documentation; its contract is read from the client code (api/web-endpoints.md)"
       }
     },
     {
@@ -1016,7 +1063,7 @@
       "slug": "signpath",
       "version": "action pinned by SHA",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         ".github/workflows/release.yml"
       ],
@@ -1028,7 +1075,9 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/signpath-github-actions.md"
+        ]
       }
     },
     {
@@ -1037,7 +1086,7 @@
       "slug": "desktop-ui",
       "version": "GPUI windows, dock, DirectLook",
       "significance": "core",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "crates/rf-app/src/theme.rs",
         "crates/rf-app/src/i18n.rs"
@@ -1054,7 +1103,10 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/desktop-ui-windows.md",
+          "docs/graph/sources/normalized/desktop-ui-wcag.md"
+        ]
       }
     },
     {
@@ -1063,7 +1115,7 @@
       "slug": "user-data-transmission",
       "version": "technical facts only",
       "significance": "significant",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
         "PRIVACY.md",
         "crates/rf-app/src/bench_view.rs",
@@ -1077,7 +1129,9 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/user-data-transmission-gdpr.md"
+        ]
       }
     },
     {
@@ -1086,9 +1140,9 @@
       "slug": "file-management",
       "version": "n/a",
       "significance": "core",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
-        "crates/rf-core/src",
+        "crates/rf-core/src/lib.rs",
         "crates/rf-win/src/fileops.rs",
         "crates/rf-archive/src/lib.rs"
       ],
@@ -1108,7 +1162,10 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/file-management-extraction.md",
+          "docs/graph/sources/normalized/file-management-windows-names.md"
+        ]
       }
     },
     {
@@ -1117,9 +1174,9 @@
       "slug": "shell-integration",
       "version": "n/a",
       "significance": "core",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
-        "crates/rf-shellguard/src",
+        "crates/rf-shellguard/src/lib.rs",
         "crates/rf-dialog/src/lib.rs",
         "crates/rf-elevate/src/win.rs"
       ],
@@ -1139,7 +1196,10 @@
       ],
       "grounding": {
         "required": true,
-        "sources": []
+        "sources": [
+          "docs/graph/sources/normalized/shell-integration-operations.md",
+          "docs/graph/sources/normalized/shell-integration-replacement.md"
+        ]
       }
     },
     {
@@ -1148,9 +1208,9 @@
       "slug": "replace-explorer",
       "version": "n/a",
       "significance": "core",
-      "status": "",
+      "status": "COVERED",
       "evidence": [
-        "crates/rf-shellguard/src",
+        "crates/rf-shellguard/src/lib.rs",
         "crates/rf-win/src/shell_switch.rs"
       ],
       "expert": {
@@ -1176,216 +1236,295 @@
   "seed_version": "12.0.0",
   "collections": [
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/api/cli.md",
+        "docs/graph/api/local-ipc.md",
+        "docs/graph/api/nearby-protocol.md",
+        "docs/graph/api/web-endpoints.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "api/",
-      "leaves": 0
+      "leaves": 4
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/architecture/github-actions.md",
+        "docs/graph/architecture/process-topology.md",
+        "docs/graph/architecture/rustyfiles-web.md",
+        "docs/graph/architecture/signpath.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "architecture/",
-      "leaves": 0
+      "leaves": 5
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/best-practices/file-management.md",
+        "docs/graph/best-practices/github-actions.md",
+        "docs/graph/best-practices/gpui.md",
+        "docs/graph/best-practices/local-state-files.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "best-practices/",
-      "leaves": 0
+      "leaves": 8
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/changelog.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "changelog.md",
-      "leaves": 0
+      "leaves": 1
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/data/local-state-files.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "data/",
-      "leaves": 0
+      "leaves": 1
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/decisions/adr-0001-vendored-velopack.md",
+        "docs/graph/decisions/adr-0002-ring-not-aws-lc.md",
+        "docs/graph/decisions/adr-0003-static-c-runtime.md",
+        "docs/graph/decisions/adr-0004-own-launcher.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "decisions/",
-      "leaves": 0
+      "leaves": 9
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/design/desktop-ui.md",
+        "docs/graph/design/tokens.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "design/",
-      "leaves": 0
+      "leaves": 2
     },
     {
-      "status": "",
+      "status": "ABSENT",
       "evidence": [],
-      "reason": "",
-      "searched": [],
+      "reason": "the source has no AI datasets, rubrics or evaluation gates",
+      "searched": [
+        "crates/",
+        "scripts/",
+        "tools/",
+        ".github/workflows/"
+      ],
       "blocker": "",
       "name": "evaluations/",
       "leaves": 0
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/legal/index.md",
+        "docs/graph/legal/user-data-transmission.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "legal/",
-      "leaves": 0
+      "leaves": 2
     },
     {
-      "status": "",
+      "status": "ABSENT",
       "evidence": [],
-      "reason": "",
-      "searched": [],
+      "reason": "the owner chose no legal corpus for this plant (.cypress/seed.json legal_corpus: no)",
+      "searched": [
+        "docs/graph/legal/corpus/",
+        ".cypress/seed.json"
+      ],
       "blocker": "",
       "name": "legal/corpus/",
       "leaves": 0
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/libraries/filmcraft.md",
+        "docs/graph/libraries/gpui.md",
+        "docs/graph/libraries/image.md",
+        "docs/graph/libraries/index.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "libraries/",
-      "leaves": 0
+      "leaves": 16
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/plans/adopted-instructions.md",
+        "docs/graph/plans/grill.md",
+        "docs/graph/plans/objectives.md",
+        "docs/graph/plans/sessions/2026-12-21-first-growth.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "plans/",
-      "leaves": 0
+      "leaves": 4
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/product/requirements.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "product/",
-      "leaves": 0
+      "leaves": 1
     },
     {
-      "status": "",
+      "status": "ABSENT",
       "evidence": [],
-      "reason": "",
-      "searched": [],
+      "reason": "the source has no AI prompts or model call sites",
+      "searched": [
+        "crates/",
+        "scripts/",
+        "tools/",
+        ".github/workflows/"
+      ],
       "blocker": "",
       "name": "prompts/",
       "leaves": 0
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/runbooks/incident-response.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "runbooks/incident-response.md",
-      "leaves": 0
+      "leaves": 1
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/runbooks/local-development.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "runbooks/local-development.md",
-      "leaves": 0
+      "leaves": 1
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/runbooks/operations.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "runbooks/operations.md",
-      "leaves": 0
+      "leaves": 1
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/runbooks/release.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "runbooks/release.md",
-      "leaves": 0
+      "leaves": 1
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/runbooks/rollback.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "runbooks/rollback.md",
-      "leaves": 0
+      "leaves": 1
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/runbooks/verification.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "runbooks/verification.md",
-      "leaves": 0
+      "leaves": 1
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/sources/index.md",
+        "docs/graph/sources/normalized/desktop-ui-wcag.md",
+        "docs/graph/sources/normalized/desktop-ui-windows.md",
+        "docs/graph/sources/normalized/file-management-extraction.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "sources/",
-      "leaves": 0
+      "leaves": 58
     },
     {
-      "status": "",
+      "status": "ABSENT",
       "evidence": [],
-      "reason": "",
-      "searched": [],
+      "reason": "no executable spec or recorded intent exists in the source; candidates are listed in plans/grill.md",
+      "searched": [
+        "docs/",
+        "notes/",
+        "crates/",
+        "CONTRIBUTING.md"
+      ],
       "blocker": "",
       "name": "specs/",
       "leaves": 0
     },
     {
-      "status": "",
-      "evidence": [],
+      "status": "COVERED",
+      "evidence": [
+        "docs/graph/tools/index.md"
+      ],
       "reason": "",
       "searched": [],
       "blocker": "",
       "name": "tools/",
-      "leaves": 0
+      "leaves": 1
     }
   ],
   "agents": [
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1396,11 +1535,18 @@
         "decisions/",
         "libraries/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/architecture/github-actions.md",
+        "docs/graph/architecture/process-topology.md",
+        "docs/graph/decisions/adr-0001-vendored-velopack.md",
+        "docs/graph/decisions/adr-0002-ring-not-aws-lc.md",
+        "docs/graph/libraries/filmcraft.md",
+        "docs/graph/libraries/gpui.md"
+      ],
       "absent": {}
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1412,11 +1558,17 @@
         "evaluations/",
         "libraries/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/data/local-state-files.md",
+        "docs/graph/prompts/README.md",
+        "docs/graph/evaluations/README.md",
+        "docs/graph/libraries/filmcraft.md",
+        "docs/graph/libraries/gpui.md"
+      ],
       "absent": {}
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1427,11 +1579,17 @@
         "sources/",
         "tools/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/libraries/filmcraft.md",
+        "docs/graph/libraries/gpui.md",
+        "docs/graph/sources/normalized/desktop-ui-wcag.md",
+        "docs/graph/sources/normalized/desktop-ui-windows.md",
+        "docs/graph/tools/index.md"
+      ],
       "absent": {}
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1442,11 +1600,18 @@
         "best-practices/",
         "architecture/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/libraries/filmcraft.md",
+        "docs/graph/libraries/gpui.md",
+        "docs/graph/best-practices/file-management.md",
+        "docs/graph/best-practices/github-actions.md",
+        "docs/graph/architecture/github-actions.md",
+        "docs/graph/architecture/process-topology.md"
+      ],
       "absent": {}
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1456,11 +1621,21 @@
         "legal/",
         "legal/corpus/"
       ],
-      "artifacts": [],
-      "absent": {}
+      "artifacts": [
+        "docs/graph/legal/user-data-transmission.md"
+      ],
+      "absent": {
+        "legal/corpus/": {
+          "reason": "the owner chose no legal corpus for this plant (.cypress/seed.json legal_corpus: no)",
+          "searched": [
+            "docs/graph/legal/corpus/",
+            ".cypress/seed.json"
+          ]
+        }
+      }
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1470,11 +1645,15 @@
         "libraries/",
         "prompts/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/libraries/filmcraft.md",
+        "docs/graph/libraries/gpui.md",
+        "docs/graph/prompts/README.md"
+      ],
       "absent": {}
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1484,11 +1663,16 @@
         "decisions/",
         "plans/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/decisions/adr-0001-vendored-velopack.md",
+        "docs/graph/decisions/adr-0002-ring-not-aws-lc.md",
+        "docs/graph/plans/adopted-instructions.md",
+        "docs/graph/plans/grill.md"
+      ],
       "absent": {}
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1498,11 +1682,15 @@
         "product/",
         "best-practices/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/product/requirements.md",
+        "docs/graph/best-practices/file-management.md",
+        "docs/graph/best-practices/github-actions.md"
+      ],
       "absent": {}
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1512,11 +1700,15 @@
         "runbooks/",
         "tools/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/runbooks/incident-response.md",
+        "docs/graph/runbooks/local-development.md",
+        "docs/graph/tools/index.md"
+      ],
       "absent": {}
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1526,11 +1718,16 @@
         "sources/",
         "libraries/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/sources/normalized/desktop-ui-wcag.md",
+        "docs/graph/sources/normalized/desktop-ui-windows.md",
+        "docs/graph/libraries/filmcraft.md",
+        "docs/graph/libraries/gpui.md"
+      ],
       "absent": {}
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1541,11 +1738,17 @@
         "best-practices/",
         "specs/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/libraries/filmcraft.md",
+        "docs/graph/libraries/gpui.md",
+        "docs/graph/best-practices/file-management.md",
+        "docs/graph/best-practices/github-actions.md",
+        "docs/graph/specs/index.md"
+      ],
       "absent": {}
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1556,11 +1759,18 @@
         "decisions/",
         "runbooks/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/best-practices/file-management.md",
+        "docs/graph/best-practices/github-actions.md",
+        "docs/graph/decisions/adr-0001-vendored-velopack.md",
+        "docs/graph/decisions/adr-0002-ring-not-aws-lc.md",
+        "docs/graph/runbooks/incident-response.md",
+        "docs/graph/runbooks/local-development.md"
+      ],
       "absent": {}
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1571,11 +1781,15 @@
         "evaluations/",
         "data/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/specs/index.md",
+        "docs/graph/evaluations/README.md",
+        "docs/graph/data/local-state-files.md"
+      ],
       "absent": {}
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1585,11 +1799,15 @@
         "tools/",
         "runbooks/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/tools/index.md",
+        "docs/graph/runbooks/incident-response.md",
+        "docs/graph/runbooks/local-development.md"
+      ],
       "absent": {}
     },
     {
-      "status": "",
+      "status": "COVERED",
       "evidence": [],
       "reason": "",
       "searched": [],
@@ -1599,7 +1817,12 @@
         "design/",
         "best-practices/"
       ],
-      "artifacts": [],
+      "artifacts": [
+        "docs/graph/design/desktop-ui.md",
+        "docs/graph/design/tokens.md",
+        "docs/graph/best-practices/file-management.md",
+        "docs/graph/best-practices/github-actions.md"
+      ],
       "absent": {}
     }
   ],
@@ -1608,8 +1831,8 @@
     {
       "name": "gate-output",
       "what": "the plant's gate commands in runbooks/verification.md, each printing its failing ids and a one-line summary and keeping its log, the slow ones marked",
-      "configured": false,
-      "detail": "docs/graph/runbooks/verification.md still holds the template's placeholder gate row `<gate>`, so no gate of this plant is recorded as printing its failing ids and a one-line summary with its log kept (verify.null-result), and no slow command is marked to run detached or before the spawn (toolcraft.bounded-execution)",
+      "configured": true,
+      "detail": "",
       "status": "",
       "reason": ""
     },
@@ -1632,24 +1855,24 @@
     {
       "name": "cache-lifetime",
       "what": "the billing mode and the lead's and workers' cache lifetimes the owner chose, in docs/graph/models.md",
-      "configured": false,
-      "detail": "docs/graph/models.md leaves Billing, Lead cache lifetime, Worker cache lifetime unfilled, so the lead's and the workers' prompt-cache lifetimes are the host's defaults, which nobody chose for this plant's billing (integrations/claude-code/README.md)",
+      "configured": true,
+      "detail": "",
       "status": "",
       "reason": ""
     },
     {
       "name": "trust-paths",
       "what": "the trust-path marking: `trust: true` on each security, data-integrity or money crosscut",
-      "configured": false,
-      "detail": "no crosscut node under docs/graph/nodes/ carries `trust: true`, so brief.py reads every increment as on a trust path and owes each a tester RED spawn (SPEC-0008); mark each security, data-integrity or money crosscut `trust: true` with the paths it claims (`graph-lint.py --trust-unsettled` names the candidates)",
+      "configured": true,
+      "detail": "",
       "status": "",
       "reason": ""
     },
     {
       "name": "test-layout",
       "what": "TEST_GLOBS in docs/graph/spec-lint.py set to the layout the owner confirmed",
-      "configured": false,
-      "detail": "TEST_GLOBS in docs/graph/spec-lint.py is still the seed's default, which no owner confirmed, so the spec lint and the worth check read only the conventional test layouts (grow.gate.spec-wired)",
+      "configured": true,
+      "detail": "",
       "status": "",
       "reason": ""
     }
