@@ -14,23 +14,24 @@ was opened on a real machine. Short paths are under `crates/`.
 
 | Directory | Resolved as | Source |
 |---|---|---|
-| settings folder | `RUSTYFILES_CONFIG_DIR`, else the portable copy's `data` folder, else `%APPDATA%\rustyfiles` | `rf-settings/src/lib.rs:3558` `app_dir` |
-| local data folder | the same first two, else `%LOCALAPPDATA%\rustyfiles` | `rf-settings/src/lib.rs:3546` `local_data_dir` |
+| settings folder | `RUSTYFILES_CONFIG_DIR`, else the portable copy's `data` folder, else `%APPDATA%\rustyfiles` | `rf-settings/src/lib.rs:3559` `app_dir` |
+| local data folder | the same first two, else `%LOCALAPPDATA%\rustyfiles` | `rf-settings/src/lib.rs:3547` `local_data_dir` |
 
 With `RUSTYFILES_CONFIG_DIR` set, both are one folder. The variable also turns
 off update checks and some registry repair (`rf-app/src/installer.rs:609`,
-`rf-app/src/lib.rs:1450`), so a test copy does not behave exactly like an
+`rf-app/src/lib.rs:1451`), so a test copy does not behave exactly like an
 installed one.
 
 ## Settings folder
 
 | File | Holds | Format and version | Source |
 |---|---|---|---|
-| `settings.toml` | all settings | TOML, no version; per-field defaults plus one-time migrations | `rf-settings/src/lib.rs:3172,3309` |
+| `settings.toml` | all settings | TOML, no version; per-field defaults plus one-time migrations | `rf-settings/src/lib.rs:3173,3310` |
 | `directlook.toml` | DirectLook settings | TOML | `rf-app/src/look/config.rs:89` |
 | `organizer.json` | folder rules | JSON `version: 1`; a newer or broken file is renamed aside | `rf-core/src/organize/store.rs:12,62` |
 | `desktop-layout.json` | own desktop's layout | JSON `version: 1`; a newer file is left alone and the store blocked | `rf-core/src/desktop/store.rs:32,269` |
-| `shell-state.json` | shared by shell guard and host | JSON version 1, at most 256 KiB; unknown keys kept, corrupt renamed, newer never rewritten | `rf-shellguard/src/statefile.rs` |
+| `shell-state.json` | shared by shell guard and host | JSON version 1, at most 256 KiB; unknown keys kept, corrupt renamed, newer never rewritten. `fallback_told` marks a fall-back the user has read | `rf-shellguard/src/statefile.rs` |
+| `shell-menu\*.mark`, `shell-menu\off` | which process is asking menu handlers; `off` leaves them out | one byte while a query runs, else empty; `off` is empty (SPEC-0003) | `rf-win/src/menu_guard.rs` |
 | `tags.json` | colour tags by path | JSON | `rf-core/src/tags.rs:233`, `rf-app/src/tags.rs:12` |
 | `bookmarks.json`, `arrivals.json` | bookmarks bar, sidebar data | JSON | `rf-app/src/bookmarks.rs:55`, `places.rs:370` |
 | `layouts.json`, `folder-columns.json` | view per folder | JSON | `rf-app/src/layouts.rs:170,272` |
@@ -48,7 +49,7 @@ installed one.
 |---|---|---|
 | `index\` | file-name index of the drives (format not recorded) | `rf-app/src/settings.rs:1228` |
 | `thumbcache\` | thumbnails | `rf-app/src/thumb_cache.rs:103` |
-| `foldersizes.bin`, `network-last.txt` | caches | `rf-app/src/lib.rs:1739`, `folder_view.rs:3868` |
+| `foldersizes.bin`, `network-last.txt` | caches | `rf-app/src/lib.rs:1741`, `folder_view.rs:4022` |
 | `hyperdownload-history.json` | download sources | `rf-app/src/hd_history.rs:34` |
 | `addons\<id>\<version>\`, `installed.json` | add-ons | `rf-app/src/addons.rs:9-11` |
 | `shell-startup.log`, `shell-timing.log` | shell mode logs, each written anew; what every log holds and how long it is kept is in `runbooks/operations.md` | `rf-app/src/shell/startup.rs:20`, `rf-app/src/shell/timing.rs:14` |
@@ -75,7 +76,7 @@ installed one.
   `<name>.bozuk-<ms>`, so the next save cannot destroy it
   (`rf-core/src/lib.rs:40,49`).
 - **One bad settings value costs that value**, not the file
-  (`rf-settings/src/lib.rs:3404` `parse_lenient`).
+  (`rf-settings/src/lib.rs:3405` `parse_lenient`).
 - **How settings are written** is `settings.write-rule` in
   `subsystem.settings`.
 
@@ -83,8 +84,9 @@ installed one.
 
 - The Ferry files do not follow the set-aside rule; the consequences are in
   `crosscut.data-integrity`.
-- Do not copy the replace pattern of `rf-win/src/rotate.rs`: it can lose the
-  file (`crosscut.data-integrity`).
+- `ReplaceFileW` without a backup name can fail with the original already gone.
+  Look for the original before deleting the temporary file, as `swap_in` in
+  `rf-win/src/rotate.rs` does.
 - Several writers rename without syncing first (for example
   `rf-settings/src/merge.rs`, `rf-app/src/bookmarks.rs`): no cover for power
   loss.

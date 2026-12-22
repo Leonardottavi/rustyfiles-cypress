@@ -31,5 +31,6 @@ leaf.
 - `desktop-ui.md`: load when changing or reviewing a window, dialog, control, interaction state,
   keyboard path, right-to-left layout or accessibility in `crates/rf-app`.
 - `tokens.md`: load when choosing or changing a colour, size, font or material, or checking contrast.
+- `liquid-ui-2.md`: load when designing or building the Liquid look, glass legibility, or a new token. Draft target.
 
-Both describe the interface as it is, from source. `subsystem.app-ui` owns the edges to them.
+The first two describe the interface as it is, from source; the third is a proposal. `subsystem.app-ui` owns the edges to them.

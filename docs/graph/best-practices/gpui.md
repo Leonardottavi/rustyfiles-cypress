@@ -29,15 +29,15 @@ From the [GPUI guides](../sources/normalized/gpui-framework.md) and
 | 1 foreground thread | a project rule (`AGENTS.md`), widely followed: 165 lines with `background_spawn`; 75 lines with `thread::sleep`, whose threads were not checked | `ui_stall.rs` and `rf_win::ui_watch` log a blocked window |
 | 4 back references | `WeakEntity` in 22 files | `archive_dialog.rs:36` |
 | 5 lists | `uniform_list` in 12 files | `bulk_rename.rs:494` |
-| 6 roles and names | partial: only four files set a role | `folder_view.rs`, `sidebar_groups_view.rs`, `sidebar_tree.rs`, `workspace.rs` |
+| 6 roles and names | partial: ten files set a role; the list is in [design/desktop-ui.md](../design/desktop-ui.md) | search for `.role(` |
 | 9 upgrades | met and tested | `lib.rs`, `the_lock_file_has_one_window_layer_and_it_is_our_fork` |
 
 ## Departures
 
 - **No `#[gpui::test]`.** Interface logic is tested as pure functions, and a visible change is checked on
   a real window (`AGENTS.md`). No reason is recorded for leaving GPUI's test support out.
-- **Contrast themes.** No handling of Windows contrast themes was found in the app, and upstream has none.
-  The interface stance is in [design/desktop-ui.md](../design/desktop-ui.md).
+- **Contrast themes.** Upstream has no handling, so the app does its own, with gaps: `subsystem.app-ui`,
+  "Windows' accessibility settings".
 
 ## What was not measured
 

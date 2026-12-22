@@ -38,8 +38,8 @@ in `crates/rf-app/src/settings.rs`; the pages are `settings_view.rs`, `settings_
 ## What you must know
 
 **A new setting**, in order:
-1. A field on `Settings` (`rf-settings/src/lib.rs:1169`) and its value in `Default for Settings`
-   (`:2424`). It is off by default unless it fixes something, and has its own switch (`AGENTS.md`).
+1. A field on `Settings` (`rf-settings/src/lib.rs:1171`) and its value in `Default for Settings`
+   (`impl Default`). It is off by default unless it fixes something, and has its own switch (`AGENTS.md`).
 2. A place on a page, or an entry in a keep list: the test `every_field_is_on_a_page_or_kept_or_named`
    in `settings_reset.rs` fails otherwise.
 3. Its texts, by `subsystem.interface-texts`.
@@ -49,13 +49,13 @@ in `crates/rf-app/src/settings.rs`; the pages are `settings_view.rs`, `settings_
 **A change** goes through `settings::update` (`crates/rf-app/src/settings.rs:265`): it applies at once and
 is saved off the interface thread.
 
-**Saving writes a diff.** `save` (`rf-settings/src/lib.rs:3505`, `merge.rs`) writes only what this process
+**Saving writes a diff.** `save` (`rf-settings/src/lib.rs:3506`, `merge.rs`) writes only what this process
 changed since it read the file, over what the file holds now. Other writers' keys and unknown keys
 survive, and a process that changed nothing writes nothing. A mutex across processes guards it; after a
 wait of 3 s it saves without the mutex (`merge.rs:282-290`). Never write the whole struct.
 
-**Loading.** One bad value falls back to its default and the rest are kept (`parse_lenient`, `:3404`).
-Only a TOML syntax error sets the file aside. One-time changes of old values are in `migrate` (`:3309`).
+**Loading.** One bad value falls back to its default and the rest are kept (`parse_lenient`, `:3405`).
+Only a TOML syntax error sets the file aside. One-time changes of old values are in `migrate` (`:3310`).
 
 ## Sharp edges
 

@@ -8,6 +8,8 @@ owns:
   - windows-integration.menu
   - windows-integration.crate-split
   - windows-integration.threading
+  - windows-integration.menu-guard
+  - windows-integration.classic-menu
   - windows-integration.shared-source
 requires:
   - expertise.windows-platform
@@ -26,15 +28,18 @@ artifacts:
   - architecture/windows-platform.md
   - api/local-ipc.md
   - decisions/adr-0003-static-c-runtime.md
+  - specs/SPEC-0003-recovery-after-a-crash.md
 load_when:
   - "rf-win, rf-glass, rf-startup, Win32 call, COM call"
   - "shell thread, STA, apartment, message pump"
+  - "crash in a menu extension, right-click closes the app, crates/rf-win/src/menu_guard.rs"
+  - "classic context menu, always_classic, crates/rf-app/src/ctx_menu/classic.rs"
   - "context menu, shell extension, thumbnail, preview handler, drag and drop, file clipboard"
   - "name index, USN journal, file table, Windows Search"
   - "glass backdrop, screen capture, DirectComposition"
   - "start-up programs, Run key, RunOnce, StartupApproved"
   - "FTP, SFTP, SFTP folder, FTP place, network place, weather request"
-est_tokens: 1300
+est_tokens: 1770
 ---
 
 # windows-integration
@@ -63,6 +68,20 @@ module is pinned because unloading one crashed the app (`extpin.rs`, issues 396 
 handlers start out-of-process, with an in-process fallback (`preview_host.rs:1167`). Shell pictures
 have a time limit of 8 s (`thumb_limit.rs`).
 
+**A crash inside a menu handler turns the handlers off** (`menu_guard.rs`, SPEC-0003). Each process holds a
+mark file in `<settings folder>\shell-menu\` while it asks the handlers. A mark left by a process that ended
+inside a query writes the file `off`, and no process asks them until the user brings them back from the
+notice strip. A new place that asks the shell or a packaged command for menu rows takes
+`menu_guard::enter()` first. In an open classic menu (`ctxmenu::show`) it covers a handler filling its
+submenu, not one drawing a row or answering a key. Also not covered: a crash while a command runs or later
+on a handler's own thread. The guard cannot name the faulty extension.
+
+**Windows' classic menu is the default** on Windows (`menu.always_classic` in `rf-settings`); a value saved in the file
+stays, and an older version saved `false` with the whole file. The menu carries the app's own rows and the custom
+commands (`rf-app/src/ctx_menu/classic.rs`). While the menu guard is off the app's own menu opens. Know a row by its
+verb, never by its translated text; only one classic menu may be pending or open; compare the selection as a set.
+Contract: SPEC-0001, CMD_IN_CLASSIC_MENU.
+
 **The split is for reuse.** `rf-startup` has no dependencies and works over traits; `rf-win/src/startup`
 supplies the real machine.
 
@@ -84,7 +103,6 @@ All 2026-12-21, from static reading, not reproduced.
 
 - Release builds use `panic = "abort"`: rf-glass's panic catch works in debug and test only, and
   `catch_unwind` around a decoder catches nothing.
-- `rotate.rs` can lose a picture: `crosscut.data-integrity`, "Sharp edges".
 - A low-level keyboard hook callback must not lock, allocate, log or touch COM
   (`winkey/layer.rs:4-7`; a test scans the source). Windows drops a slow hook silently.
 - The glass fallback mode hides marked windows from screenshots and screen sharing (`rf-glass/src/lib.rs`).
@@ -107,6 +125,7 @@ All 2026-12-21, from static reading, not reproduced.
 - `architecture/windows-platform.md`: load when you need the Windows versions, what differs by
   architecture, or every place the app writes to the registry and other OS state.
 - `api/local-ipc.md`: load when the hand-over, single-instance or state pipe changes.
+- `specs/SPEC-0003-recovery-after-a-crash.md`: load when the menu guard, its notice or the fall-back reason changes.
 - `decisions/adr-0003-static-c-runtime.md`: load when linker flags or the C runtime change.
 
 ## Neighbours

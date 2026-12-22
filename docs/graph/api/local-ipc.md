@@ -31,13 +31,13 @@ Read from source on 2026-12-21, not exercised. The security reasoning belongs to
 ## Elevated helper pipe
 
 - `\\.\pipe\rustyfiles-elevated-<sid>`; SYSTEM and that user only, remote
-  clients refused (`lib.rs:63,146`, `win.rs:902`).
+  clients refused (`lib.rs:64,147`, `win.rs:916`).
 - One request line per connection, at most 64 KiB: `version`, `mft <A-Z>`,
   `shortcut`, `deleteshared`, `usbstop <A-Z>`, `usbresume <id>`. Anything else
-  is `refused` (`Request::parse`, `lib.rs:267`).
+  is `refused` (`Request::parse`, `lib.rs:270`).
 - Answers are one line; `mft` answers with the binary stream `RFMT` version 1
   (`wire.rs`).
-- `HELPER_VERSION` (`lib.rs:38`) rises only when the helper changes; the app
+- `HELPER_VERSION` (`lib.rs:39`, 9 on 2026-12-22) rises only when the helper changes; the app
   compares it (`rf-app/src/admin_helper.rs:48`).
 - Exit codes: 0 done, 2 bad arguments, 3 not elevated, 4 failed.
 - Static reading, not reproduced: the helper confirms a shortcut edit only when

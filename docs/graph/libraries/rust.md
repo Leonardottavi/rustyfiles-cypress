@@ -183,7 +183,7 @@ stated with their subject above.
 
 ## Project notes
 
-This project's pin, role and sharp edges, all 2026-12-21, read from source; nothing was built or run.
+This project's pin, role and sharp edges, read from source on 2026-12-21 unless a line has its own date.
 
 **Pin**
 
@@ -214,6 +214,9 @@ This project's pin, role and sharp edges, all 2026-12-21, read from source; noth
 - The lockfiles drift: `rf-mac` holds older versions of shared crates. Its `serde_json` is 1.0.154,
   inside RUSTSEC-2026-0649 and -0650 (fixed in 1.0.157, which the root lock has); whether the
   vulnerable feature is enabled there was not checked. CI's `cargo-deny` job runs on the root manifest.
+- 2026-12-22, on this PC: `rustc` 1.99.0 builds the pinned GPUI fork only with unstable features turned on
+  (`RUSTC_BOOTSTRAP=1` and `-Zcrate-attr=feature(drop_guard,trim_prefix_suffix)`), so it needs a newer
+  stable. Every local result of that day was built that way. The README's "1.95 or newer" is too low.
 - The Edition Guide says the never-type fallback changes in Rust 1.100 on every edition. CI follows
   `stable`, so it can differ from a developer's older toolchain. Not verified against release notes.
 

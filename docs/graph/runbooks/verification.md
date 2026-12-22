@@ -141,12 +141,51 @@ Then move this gate's `Trusted since` to the new date.
 
 Why this is a defect and when to file it: the chronic red in
 `protocol.verify`, Workflow item 5. Record it here, next to the gates. None is
-recorded; no gate has been run yet.
+recorded; the runs so far are under "Per-increment records".
 
 - Chronically red: `<gate>`: red since `<when>` for `<reason unrelated
   to the property>`; owner `<who>`
 
 ## Per-increment records
+
+### Increment Explorer-replacement directive (2026-12-22)
+- Local build needs, on rustc 1.99: `RUSTC_BOOTSTRAP=1` and
+  `RUSTFLAGS="-C target-feature=+crt-static -Zcrate-attr=feature(drop_guard,trim_prefix_suffix)"`
+- Baseline of record (`cargo test --workspace --lib --bins --tests --locked`): 6913 passed, 4 failed
+  (three PDF tests, `git::tests::last_commit_for_repo_and_path`), 86 ignored
+- Gates: same command after the last change. Final run (`target/audit/w12-test.log`): 7016 passed, the 4 baseline failures, 87 ignored; the release build after the last source edit passes.
+- The run before it (w11) gave 7015 passed, the 4 baseline failures and 87 ignored. It does not cover the last three
+  fixes: dialogs on the desktop, held Enter, network working folder. Neither does the last release build, which passed
+  (`target/audit/release.log`).
+- `fastcopy` journal tests now take turns. They share one journal folder, and one test could fail with "in use by
+  another process" while another was reading it.
+- Flaky, seen in some full runs, passed alone: `recycle::tests::checked_delete_never_treats_an_unavailable_drive_as_success`,
+  `dc_thumb::tests::the_gate_lets_in_no_more_than_the_limit_and_gives_places_back`
+- Linux: `cargo check` of `rf-app` for the Linux target finished on this PC, with stand-in C tools
+  (`target/audit/fc-linux-app.log`). It checks the Rust code only
+- Absent: ARM64, Linux and macOS builds; example programs (`play_window` link error); any look at the new
+  interface in a window; a real elevated start; a Windows 11 run; an independent review of the
+  last three fixes
+
+#### Performance
+
+The first comparison of the original (`2f98b869`) with the changed tree, 2026-12-22. Both are release builds.
+They ran in turns on a folder of 20,000 files, five runs each after one discarded warm-up. Medians:
+
+| Measure | Original | Changed |
+|---|---|---|
+| Window has its title | 93 ms | 94 ms |
+| CPU time, start and first 15 s | 0.19 s | 0.20 s |
+| CPU time over the next 30 s, idle | 0.000 s | 0.000 s |
+| Private memory | 71 MB | 71 MB |
+| Threads | 53 | 53 |
+
+- No difference shows. That supports "no slower in this run", not "faster".
+- The runs were unattended at 5 in the morning. The display may have been off or locked, which was not
+  checked, so the cost of drawing may be missing.
+- The title was polled about every 20 ms, so smaller differences do not show. A title does not prove that the
+  list is complete.
+- Script and raw values: `target/perf/measure.ps1` and `target/perf/runs.csv`, ignored by git.
 
 ### Increment <title> (YYYY-MM-DD)
 - Baseline of record: `<the tree unmodified: each check already failing

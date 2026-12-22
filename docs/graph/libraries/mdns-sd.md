@@ -17,7 +17,7 @@
 ## 1. Role in this project
 
 Finds other devices for Ferry: advertises and browses `_rustyfiles._udp.local.` in `crates/rf-nearby/src/discovery.rs`. Ferry is
-off by default (`ferry_enabled: false`, `crates/rf-settings/src/lib.rs:2885`).
+off by default (`ferry_enabled: false`, `crates/rf-settings/src/lib.rs:2887`).
 
 ## 2. Install
 

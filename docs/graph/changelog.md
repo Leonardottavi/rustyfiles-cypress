@@ -148,3 +148,126 @@ validators, 2 `docs-librarian` fix rounds, 1 `reviewer` revalidation and the `do
 ## Recommended next step
 
 T2: approve decision 4, so the picture rotation fix starts with a failing test. Start it in a new session.
+
+# Why-record — Explorer replacement directive, defect fixes — 2026-12-22
+
+Uncommitted work on top of `2f98b869`. Each line reads defect → cause → fix → check. "Test" is a unit
+test; none of these was seen on a real window. The new features (custom right-click commands, the Dock on
+the left, the Dock by keyboard, recovery after a crash) have their reasons in SPEC-0001 to SPEC-0004, which
+are all `draft`.
+
+**Files and data**
+
+- Deleting a mixed selection removed local files for good, or sent network files to a bin that cannot hold
+  them → the first item decided for all → `plan_delete` in `ops.rs` sorts each item by its own place, off
+  the interface thread → test `each_deleted_item_goes_by_its_own_place_and_not_by_the_first_ones`.
+- A failed picture rotation could delete the only copy → the temporary file was removed on any error,
+  although Windows can fail with the original already gone → `swap_in` in `rotate.rs` looks for the original
+  first → test `a_swap_that_lost_the_original_puts_the_turned_picture_in_its_place`.
+
+**The file list** (`folder_view.rs`)
+
+- A refresh that failed showed an empty or cut folder, and a network error moved the tab up → a partial
+  answer replaced the list, and the error was judged by its words → the old list stays with the reason under
+  it, and only a folder that is gone moves the tab → tests `a_failed_reload_never_replaces_the_list`,
+  `only_a_folder_that_is_gone_moves_the_tab_up`.
+- Back, forward and jump hid files in the folder reached → the typed filter was kept → `load_unfiltered`
+  clears it and the search box follows → no test named here; read in the code.
+- A folder that kept changing never showed anything new → each change notice started the refresh again → the
+  running one finishes, then one more follows (`soft_reload_for_change`) → read in the code.
+- An unlocked drive's old BitLocker error came back → an answer that arrived late was used for a tab that had
+  moved on → only a tab that still shows that error is read again → read in the code.
+- Large folders froze the window while loading → every group of entries sorted the whole list again on the
+  interface thread → `stream_step` rebuilds when the count has doubled, or after a wait → tests
+  `a_streaming_folder_is_not_sorted_again_for_every_group`,
+  `what_a_slow_search_found_does_not_wait_for_the_count_to_double`.
+
+**Security**
+
+- A file name could run as a command when files were dropped on a desktop shortcut to cmd or PowerShell →
+  the desktop started programs by its own code, without the guard of the file list → it uses
+  `program_launch::start` too, and that guard now also sees shells started by another program, open quotes
+  and carets → tests in `program_launch.rs`, among them
+  `a_shell_named_in_the_shortcuts_arguments_is_guarded_too`. What it cannot see is in
+  `crosscut.trust-boundaries`, "Launch guard".
+
+**Interface**
+
+- Windows' contrast theme and text size had no effect → they were never read → `theme.rs` and `sysparams.rs`
+  read and follow them → tests `a_contrast_theme_is_opaque_and_readable_in_every_state`,
+  `text_size_is_the_usual_without_a_value_and_stays_in_windows_range`. Gaps: plan §12, row 56.
+- The faintest text was too pale to read → its opacity gave 3.3:1 on light → raised to at least 4.5:1 → test
+  `the_faintest_text_reads_on_the_window_on_cards_and_on_a_hovered_row`.
+- Settings switches and buttons said nothing to a screen reader and showed no focus → no role, name or focus
+  border was set → all three are set → read in the code, not tried with Narrator.
+- The auto-hide texts spoke only of the bottom edge → written before the Dock had other edges → reworded.
+
+**What was measured.** One smoke start of the release build, on a folder of 200 files: 0.27 s of CPU time over
+30 idle seconds and 67 MB of private memory. Nothing was measured before the change, so there is no claim
+that the program became faster or lighter. Open points: plan §12, rows 46 to 59.
+
+## Later the same day: long paths, names ending in a dot or a space, retry, rows
+
+This part continues the why-record above. It corrects two statements there: a comparison was measured
+afterwards (last line below), and SPEC-0005 joined the drafts.
+
+- A delete to the bin removed an item for good and reported success → the shell engine announces a path over
+  260 characters as recycled and then deletes it → such items never reach the engine; our own rename takes
+  them, or they stay with the cause (`kept_from_engine`, `NotRecycled`) → tests in `fileops.rs` around
+  `recycle_long`.
+- Choosing `data.` acted on its sibling `data` in delete, copy, move and FTP upload → Windows drops a dot or a
+  space at the end of a name in a plain path → `wide::reads_as_another` finds such paths and
+  `wide::as_written` reaches the right item → tests `an_item_windows_reads_as_another_is_copied_and_moved_itself`
+  (`fastcopy.rs`), `an_item_windows_reads_as_another_is_deleted_for_good_and_the_other_stays` (`fileops.rs`),
+  `an_item_whose_name_ends_in_a_dot_is_restored_as_written` (`recycle.rs`).
+- A file made while a folder first loaded stayed missing until F5 → the change notice was dropped during the
+  load → it is remembered and the folder is read once more (`soft_reload_for_change`) → read in the code.
+- Names were cut off at large text sizes → rows had a fixed height → `theme::text_row` lets a row grow with its
+  text → test `a_row_has_room_for_its_text_at_every_text_size`. The Cards layout and some panels do not grow.
+- A failed operation could only be redone by hand → "Try again" on its card → SPEC-0005, draft.
+
+The two data-loss fixes have had no independent review. Final run: 6982 passed, 4 failed as in the baseline,
+87 ignored. The first before and after measurement shows no difference; its numbers and limits are in the
+verification runbook, "Performance". Open points: plan §12, rows 60 to 66.
+
+## Last fixes of the day: FTP, uploads, flatten, elevated delete
+
+This part corrects the paragraph above: the earlier fixes were reviewed afterwards, and the review led to most of
+these. The 6982 run is from before them; the final numbers are in the verification runbook once the session fills them in.
+
+- Cutting from an FTP server could delete files that never arrived → skipped names were not reported, and Windows
+  calls a download the server broke off a success → the bytes are counted, and only what came down is deleted →
+  tests `a_file_broken_off_half_way_has_not_come_down` and `a_cut_deletes_only_what_came_down` (`ftp.rs`).
+- Two uploaded files of the same name overwrote each other on the server → the plan did not check its own names →
+  the second gets a free name (`plan_upload`). On FTP, uploading `x.` over `x` now asks → test in `remote.rs`.
+- "Flatten folder" could move the wrong file or replace a broken link → it used plain paths and `exists` → it takes
+  names as written and never replaces → tests `flattening_moves_the_very_files_whose_names_end_in_a_dot` and
+  `flattening_keeps_links_whose_target_is_gone` (`ops.rs`).
+- Deleting `x.` from the shared desktop deleted `x`, with administrator rights → plain paths again → both helpers
+  take the name as written, and the installed helper asks to be updated (version 9) → test
+  `an_item_whose_name_ends_in_a_dot_or_space_is_deleted_and_its_neighbour_stays` (`rf-elevate/src/win.rs`).
+
+These fixes have had no independent review. Open points: plan §12, rows 67 to 71.
+
+## After the review: uploads, command folders, dialogs, Liquid UI
+
+This part corrects the last line above: the FTP, flatten and elevated delete fixes were reviewed, and the review led
+to the first two fixes here.
+
+- Moving a file to an FTP server could delete it here although the server had cut it off → Windows calls such an
+  upload a success → the server's reply and the file's size there are checked → test
+  `an_upload_the_server_did_not_take_whole_is_an_error` (`ftp.rs`). Names the server would get as another are refused,
+  on FTP and SFTP.
+- The name of the folder a command starts in could run as a command through `%CD%` → only file paths were checked →
+  that name is checked too → test `cmd_does_not_run_the_name_of_the_folder_it_starts_in` (`program_launch.rs`).
+- A `cmd` or batch command in a network folder ran in `C:\Windows` → `cmd` cannot start there and says nothing → it is
+  refused with a notice → test `cmd_is_not_started_in_a_folder_it_leaves_for_windows_own` (`program_launch.rs`).
+- Keys pressed in a dialog on the desktop acted on the icons behind it, and a held Enter could answer "Replace" → the
+  dialog was drawn inside the desktop's key context, and the repeat was not told apart → it stands outside, and a held
+  Enter is ignored.
+- Liquid UI 2.0: text over glass gets a denser veil when the picture behind needs it, focus shows as one ring, and
+  dialogs, warnings and disabled controls share their looks. State of each step:
+  [design/liquid-ui-2.md](design/liquid-ui-2.md).
+
+Nobody has looked at any of this on a real window, and nothing ran on Windows 11. The network-folder and dialog fixes
+have had no independent review, and SPEC-0001 has no security signature. Open points: plan §12, rows 72 to 76.

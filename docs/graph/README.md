@@ -51,9 +51,9 @@ it here, one home per fact.
 ## In this project
 
 The graph describes rustyfiles, a file manager for Windows with macOS and Linux work in the tree. It was first grown
-on 2026-12-21, by reading the source; nothing was built or run for it.
+on 2026-12-21, by reading the source; nothing was built or run for it. Changes since then are in `changelog.md`.
 
-- `specs/` holds no spec yet, and `tools/` lists the project's own scripts without a card of its own for each.
+- `specs/` holds four specs, all draft (`specs/index.md`), and `tools/` lists the project's own scripts without a card of its own for each.
 - `prompts/` and `evaluations/` hold only a README: the product has no AI feature.
 - `legal/` has a scope page and one leaf, and no legal corpus, by the owner's choice.
 - `models.md` has no model map, by the owner's choice.

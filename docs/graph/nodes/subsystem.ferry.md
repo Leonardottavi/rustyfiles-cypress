@@ -47,7 +47,7 @@ loop and mDNS. Then: `discovery.rs` finds peers → `transfer.rs` opens a connec
 threads.
 
 **Who gets in.**
-- Ferry is off by default (`crates/rf-settings/src/lib.rs:2885`).
+- Ferry is off by default (`crates/rf-settings/src/lib.rs:2887`).
 - TLS accepts any self-signed certificate and proves only that the peer holds its key (`tls.rs` header).
   Identity is decided above it, by the certificate's fingerprint or by the user. This is by design.
 - What mDNS says about a device is a claim. The id in the hello must match the certificate.

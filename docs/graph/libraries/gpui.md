@@ -47,7 +47,7 @@ tools, the Windows SDK and `fxc.exe` for release builds.
   the entity and calls `cx.notify()`.
 - Logic a test should cover is a pure function beside the view.
 - Accessibility descriptions are built only while `window.is_a11y_active()`
-  (`crates/rf-app/src/folder_view.rs:2851`).
+  (`crates/rf-app/src/folder_view.rs:2971`).
 - `RUSTYFILES_TRACE_STALL` logs every block of the interface thread over 50 ms
   (`crates/rf-app/src/ui_stall.rs`).
 
@@ -64,7 +64,12 @@ tools, the Windows SDK and `fxc.exe` for release builds.
 - 2026-12-21, shortcuts: a binding fires before the input sees the key; the `!Input` context is
   what protects typing (`crates/rf-app/src/actions.rs:222`, issue 1031).
 - 2026-12-21, contrast themes: neither upstream GPUI nor gpui-component 1.0.0 handles Windows
-  contrast themes; the fork was not read.
+  contrast themes; the fork was not read. Since 2026-12-22 the app gives the toolkit the theme's colours
+  itself (`wear_contrast` in `crates/rf-app/src/theme.rs`), after every change of the toolkit's theme.
+- 2026-12-22, manifest: the app links its own copy of GPUI's Windows manifest with `longPathAware` added
+  (`crates/rf-app/assets/rustyfiles.manifest`, `rustyfiles.rc`), language neutral so that it wins over GPUI's
+  id 1. When the GPUI pin moves, compare the copy with `crates/gpui_platform_windows/resources/gpui.manifest.xml`
+  of the fork; nothing checks this. At the present pin only that one line differs.
 - 2026-12-21, two GPUIs in the lock: `gpui-fast*` packages come in through `gpui-kit`
   (`gpui-fast-platform`, `gpui-fast-web`). Whether they are compiled for the app is not recorded.
 - 2026-12-21, stale name: `README.md:578` names the fork `gpui-pre-windows`; the manifest uses `rf-gpui`.

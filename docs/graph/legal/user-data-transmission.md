@@ -12,7 +12,7 @@ under `crates/` unless another root is shown.
 
 | Flow | What starts it | What is sent, to whom | Code | In PRIVACY.md |
 |---|---|---|---|---|
-| Updates | every 2 h while `auto_update` is on (the default), or the user's check | release and package requests to GitHub; the Store edition asks the Store | `rf-app/src/installer.rs:600`, `rf-settings/src/lib.rs:2496` | yes |
+| Updates | every 2 h while `auto_update` is on (the default), or the user's check | release and package requests to GitHub; the Store edition asks the Store | `rf-app/src/installer.rs:600`, `rf-settings/src/lib.rs:2498` | yes |
 | Release notes for a downloaded update | an update was downloaded | request to `api.github.com` with the app version as User-Agent | `rf-app/src/installer.rs:203` (`learn_importance`) | host listed under updates |
 | Add-on catalogue | opening the Add-ons page, installing, **and every 6 h while any add-on is installed** | request to `raw.githubusercontent.com` | `rf-app/src/addons.rs:21`, `rf-app/src/addons_page.rs:595` (`start_checks`) | partly: the background check is missing |
 | Add-on star and download counts | the Add-ons page, when the kept numbers are old | requests to `api.github.com` with the app version as User-Agent | `rf-app/src/addons.rs:603`, `rf-app/src/addons_page.rs:143` | no |
@@ -44,7 +44,7 @@ in the browser.
   Add-on programs live in other repositories and were not read.
 - `calendar` addresses are kept out of the log (`cal_feed.rs`, module header).
   They are stored as plain text in the settings file
-  (`rf-settings/src/lib.rs:2096`).
+  (`rf-settings/src/lib.rs:2098`).
 
 ## Not recorded
 

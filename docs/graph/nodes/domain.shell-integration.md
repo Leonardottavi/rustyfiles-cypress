@@ -27,7 +27,7 @@ load_when:
   - "bring Explorer back, escape chord, no desktop"
   - "uninstall undo, registry left behind, Store edition"
   - "Win+E, Alt+Tab, Windows key"
-est_tokens: 1500
+est_tokens: 1550
 ---
 
 # shell-integration
@@ -62,6 +62,9 @@ standing in for an Open/Save dialog.
 - Ctrl+Alt+Shift+E with the left Alt, or `rustyfiles-shellguard.exe --panic`: Explorer now.
 - A crash loop or a failed self-test does the same by itself. Every way back except Safe Mode and Shift
   also turns the switch off (`machine.rs` `deletes_value`).
+- After a fall-back the app says once why Explorer is the shell. Turning shell mode on again clears the
+  recorded reason and the crash list, or the guard would end it by the old record (SPEC-0003,
+  `shell_switch.rs`).
 - By hand: `reg delete "HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell /f`
   (from `rf-shellguard/src/messages.rs`; not executed here).
 

@@ -1,6 +1,6 @@
 # Interface tokens
 
-The tokens of the desktop interface as they are in the source on 2026-12-21. The code is the source
+The tokens of the desktop interface as they are in the source on 2026-12-22. The code is the source
 of truth: `crates/rf-app/src/theme.rs`, and `settings.rs` for type. Change a value there first, then
 here. How the tokens are used: [`desktop-ui.md`](desktop-ui.md).
 
@@ -20,7 +20,7 @@ Values are `#RRGGBB` with the opacity after it. "clear" is fully transparent.
 | `divider` | `#000000` 0.07 | `#FFFFFF` 0.07 | `#FFFFFF` 0.12 |
 | `text` | `#000000` 0.90 | `#FFFFFF` 0.94 | `#FFFFFF` |
 | `text_secondary` | `#000000` 0.62 | `#FFFFFF` 0.70 | `#FFFFFF` 0.72 |
-| `text_tertiary` | `#000000` 0.45 | `#FFFFFF` 0.46 | `#FFFFFF` 0.50 |
+| `text_tertiary` | `#000000` 0.56 | `#FFFFFF` 0.54 | `#FFFFFF` 0.50 |
 | `accent` | Windows accent, else `#005FB8` | Windows accent, else `#60CDFF` | as Dark |
 | `accent_text` | `#FFFFFF` | `#000000` 0.90 | as Dark |
 | `hover` | `#000000` 0.04 | `#FFFFFF` 0.06 | `#FFFFFF` 0.08 |
@@ -29,41 +29,49 @@ Values are `#RRGGBB` with the opacity after it. "clear" is fully transparent.
 | `selection_border` | accent 0.55 | accent 0.55 | as Dark |
 | `tab_active` | `#FFFFFF` 0.70 | `#FFFFFF` 0.06 | `#FFFFFF` 0.08 |
 | `danger` | `#C42B1C` | `#FF99A4` | as Dark |
+| `success` | `#0F7B0F` | `#6CCB5F` | as Dark |
+| `warning` | `#9D5D00` | `#FCE100` | as Dark |
 
 - The accent is the colour chosen in Settings, else Windows' accent; it changes live.
 - `Palette::for_window` then applies, in order: the Explorer look, the Solid material, the user's
   theme folder, and glass. Black skips the glass step but not the theme folder, so a theme can
-  undo pure black.
+  undo pure black. A Windows contrast theme replaces all of it with Windows' colours (`Palette::contrast`).
 - A theme folder may set the names in `themes.rs` `COLOR_KEYS`: the tokens above except `address_bg`
   and `toolbar_bg`, plus `address_bar_bg`. The user's guide is `docs/themes.md`.
+- A theme folder cannot set `success` or `warning`; a contrast theme gives both Windows' highlight colour. Use them with
+  an icon or a word beside them.
 - File-kind icon colours are in `kind_color`.
 - gpui-component keeps its own theme. `apply_component_theme` aligns its selection, danger, popover
   and font, and keeps its background transparent so that the material shows.
 
 ## Contrast
 
-Calculated on 2026-12-21 from the values above with the WCAG formula, on the opaque grounds the app
+Calculated on 2026-12-21, and on 2026-12-22 for `text_tertiary`, from the values above with the WCAG formula, on the opaque grounds the app
 uses for the Solid material and for cards. Mica, Acrylic, glass and theme folders change the result
-and were not measured. No test checks these ratios; the one contrast test in the code covers desktop
-icon labels (`shell/desktop/label_shadow.rs`).
+and were not measured. A test in `theme.rs` holds `text_tertiary` to 4.5:1 on the window, on cards and on a
+hovered row, a second holds `success` and `warning`, a third checks the four contrast themes of Windows 11. The other ratios have no test.
 
 | Token | Light: window, card | Dark: window, card | Black: window, card |
 |---|---|---|---|
 | `text` | 16.0, 16.7 | 14.5, 12.5 | 21.0, 19.8 |
 | `text_secondary` | 6.0, 6.1 | 8.6, 7.7 | 10.5, 10.3 |
-| `text_tertiary` | **3.3, 3.3** | 4.5, **4.2** | 5.3, 5.3 |
+| `text_tertiary` | 4.8, 4.9 | 5.7, 5.2 | 5.3, 5.3 |
 | `accent` (fallback colour) | 5.7, 6.0 | 9.1, 7.8 | not calculated |
 | `danger` | 5.1, 5.4 | 8.0, 6.9 | not calculated |
+| `success` | 4.9, 5.2 | 8.0, 6.9 | 10.3, 9.8 |
+| `warning` | 4.7, 5.0 | 12.3, 10.6 | 15.9, 15.0 |
 
-WCAG 1.4.3 asks 4.5:1 for normal text. `text_tertiary` misses it in the light theme and on dark
-cards. `border` is between 1.2 and 1.4 to 1 everywhere, so a border alone does not reach the 3:1 that
+In the light part of the 15 own themes `success` and `warning` reach only 4.1 to 4.4 on the darkest surface. The 15 themes'
+`text_tertiary` is held to 4.5 by a test; installed copies keep the old colour until installed again. `themes/zed` was not checked.
+
+WCAG 1.4.3 asks 4.5:1 for normal text, and every text token meets it here. `border` is between 1.2 and 1.4 to 1 everywhere, so a border alone does not reach the 3:1 that
 1.4.11 asks of a control's needed boundary.
 
 ## Shape and size
 
 | Token | Value |
 |---|---|
-| `RADIUS`, `RADIUS_SM` | 8 px, 6 px |
+| `RADIUS`, `RADIUS_SM`, `RADIUS_XS` | 8 px, 6 px, 4 px (inside a control) |
 | `ROW_H` | 30 px |
 | `TITLEBAR_H` | 40 px; 32 with "Compact window" |
 | Address row | 48 px; 40 compact; 60 in the Explorer look |
@@ -71,15 +79,28 @@ cards. `border` is between 1.2 and 1.4 to 1 everywhere, so a border alone does n
 | Command button | 32 px; 28 when the bar is set to 36 |
 | Selection bar | 3 px wide, 8 px from the row's top and bottom |
 
-There is no spacing scale and no type scale in the project's code. Views use the toolkit's helpers
+## Layers and states
+
+| Token (`theme.rs`, or as named) | Value | Used for |
+|---|---|---|
+| `SCRIM_LIGHT`, `SCRIM_MODAL`, `SCRIM_VIEWER` | black 0.25, 0.35, 0.45 | Under a palette or a dialog with its own window; an in-window dialog; Quick Look |
+| `ON_MEDIA` | black 0.60 | Under a white label on a picture or video |
+| `Palette::float_card`, `arrive` | `card_bg`, `RADIUS`, 1 px border, `shadow_lg`; 160 ms ease-out | Cards that float in the window, and how they appear |
+| `Palette::focus_ring` | 2 px in `text`, inside the edge | A focused control |
+| `Palette::quiet_pressed`; `pressed_fill` (`liquid.rs`) | `text` at 0.18; white 0.20 dark, black 0.14 light | A held quiet button; a held control over glass |
+| `DISABLED` | opacity 0.45 | A control that cannot be used: no hover, no tab stop |
+
+A source test keeps literal scrims out of the views. The plan behind these: [`liquid-ui-2.md`](liquid-ui-2.md).
+
+There is no spacing scale and no full type scale in the project's code; `micro()` (11 px times the text scale) is the smallest text. Views use the toolkit's helpers
 inline (`gap_2`, `text_xs`, `text_sm`).
 
 ## Type
 
 - Family, first that applies: the theme folder's font, the user's font, Segoe UI (Explorer look with
   Explorer's measures), Segoe UI Variable Text, the system font.
-- Size: a base of 16 px, scaled 75 to 125 percent by the user or the theme folder
-  (`rf-settings` `text_rem`).
+- Size: a base of 16 px, scaled 75 to 125 percent by the user or the theme folder, times Windows' "Text
+  size" (`rf-settings` `text_rem`).
 
 ## Materials
 
@@ -88,4 +109,5 @@ inline (`gap_2`, `text_xs`, `text_sm`).
 - Popups: Acrylic under `#2C2C2C` or `#F9F9F9` at 0.8; glass when opened from a glass window; opaque
   in Black (`popup_material`, `popup_fill`).
 - Glass thins `window_bg` and `content_bg` by the user's surface value, and never lets `bar_bg` go
-  below 0.40, so that a bar's text stays readable (`glass_washes`, `glass_bar_wash`).
+  below 0.40, so that a bar's text stays readable (`glass_washes`, `glass_bar_wash`). `veil.rs` then raises these and the popup's fill
+  above the user's value where the picture behind needs it for 4.5:1.

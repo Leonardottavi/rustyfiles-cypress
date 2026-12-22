@@ -29,7 +29,7 @@ and on [elevation and pipes](../sources/normalized/windows-platform-elevation-pi
 | 3 apartments | shell calls go to pumped STA threads; the DLL registers as `Apartment` and its non-test code does not initialize COM (from the search, not a call-graph check) | `crates/rf-win/src/sta.rs`, `crates/rf-win/src/dialog_reg.rs:30` |
 | 3 balanced calls | not matched one to one: 46 lines initialize COM or OLE, 11 uninitialize; which matter was not checked | search over `crates/*/src` |
 | 4 DLL loading | bare names for system DLLs; no `SetDefaultDllDirectories` found | `rf-dialog/src/lib.rs:67`, `rf-win/src/network.rs:141`, `menu_theme.rs:53`, `preview_host.rs:549` |
-| 6 helper pipe | descriptor, first instance, no remote clients, one instance; client impersonated, checked, reverted; the app connects at identification level only | `crates/rf-elevate/src/win.rs:903`, `:328`, `:1033` |
+| 6 helper pipe | descriptor, first instance, no remote clients, one instance; client impersonated, checked, reverted; the app connects at identification level only | `crates/rf-elevate/src/win.rs:917`, `:328`, `:1047` |
 | 6 dialog pipe | first instance, no remote clients, one instance, peer program checked; default descriptor | `crates/rf-dialog/src/ipc.rs:236`, `:274` |
 | 6 single-instance pipe | first instance and no remote clients; the sender checks the server's account; default descriptor | `crates/rf-win/src/single_instance.rs:438`, `:209` |
 | 6 hand-over pipe | no remote clients; the sender checks the server's account; default descriptor, no first-instance flag | `crates/rf-win/src/handover.rs:411`, `:509` |

@@ -41,7 +41,7 @@ practice, not a quoted source.
 lock, and set a broken file aside with `rf_core::backup_corrupt`.
 
 **Settings fields:** a missing key takes the default, and one bad value costs only that value
-(`Settings::parse_lenient`, `crates/rf-settings/src/lib.rs:3404`).
+(`Settings::parse_lenient`, `crates/rf-settings/src/lib.rs:3405`).
 
 ## Departures
 
@@ -51,9 +51,9 @@ lock, and set a broken file aside with `rf_core::backup_corrupt`.
 - **`Appearance` denies unknown fields** (`crates/rf-settings/src/appearance.rs:10`), so an older build
   rejects a theme bundle that has a new key.
 - **Most writers do not sync.** The merge comment promises safety against a crash, not a power cut.
-- **Picture rotation** calls `ReplaceFileW` without a backup and deletes the temporary file on any error
-  (`crates/rf-win/src/rotate.rs:140`). It is the user's file, so the open item belongs to
-  `crosscut.data-integrity`.
+- **Picture rotation** calls `ReplaceFileW` without a backup name, and makes up for it: after a failure it
+  looks whether the original is still there before it deletes the temporary file (`crates/rf-win/src/rotate.rs`
+  `swap_in`). The promise is in `crosscut.data-integrity`.
 
 ## What was not measured
 

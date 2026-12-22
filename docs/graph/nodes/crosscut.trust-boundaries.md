@@ -9,6 +9,7 @@ owns:
   - trust-boundaries.menu
   - trust-boundaries.boundary-map
   - trust-boundaries.elevation-rules
+  - trust-boundaries.program-launch
   - trust-boundaries.known-gaps
 requires:
 peers:
@@ -24,6 +25,7 @@ artifacts:
   - architecture/signpath.md
   - legal/index.md
   - legal/user-data-transmission.md
+  - specs/SPEC-0001-custom-context-menu-commands.md
 load_when:
   - "security review, threat model, trust boundary"
   - "privacy policy, privacy page, telemetry, PRIVACY.md, outbound request, user data sent"
@@ -39,8 +41,10 @@ load_when:
   - "crates/rf-win/src/dialog_reg.rs, crates/rf-win/src/default_fm*.rs, crates/rf-win/src/shell_switch.rs, crates/rf-win/src/mft.rs"
   - "crates/rf-win/src/sftp.rs, crates/rf-win/src/ftp.rs, crates/rf-win/src/desktop/shared_delete.rs, crates/rf-mac/src/updates.rs"
   - "vendor/velopack/**, .github/workflows/**, .signpath/**, scripts/vpk-sign.ps1"
+  - "start a program with file names, drop files on a program, custom command, command injection, cmd quoting"
+  - "crates/rf-app/src/program_launch.rs, crates/rf-app/src/quick_commands.rs, crates/rf-settings/src/quick_command.rs"
   - "**/addons.json, **/themes.json, **/deny.toml"
-est_tokens: 1500
+est_tokens: 2580
 ---
 
 # trust-boundaries
@@ -67,7 +71,8 @@ check at each line. A change under the paths in `load_when` takes the security p
 | Ferry peers | devices on the local network | off by default; TLS with self-signed certificates, trust by fingerprint, two-sided six-digit pairing | `crates/rf-nearby/src/{tls,trust,transfer}.rs` |
 | SFTP servers | the network | `known_hosts`: unknown key asks, changed key is refused | `crates/rf-win/src/sftp.rs:178-221` |
 | Archives and previews | whoever made the file | name checks, link checks, size limit on automatic extraction | `crates/rf-archive/src/lib.rs` |
-| Context-menu handlers | third-party DLLs | none: they run in-process | `crates/rf-win/src/ctxmenu.rs`, `extpin.rs` |
+| Context-menu handlers | third-party DLLs | no isolation: they run in-process; after a crash inside one they are left out (`windows-integration.menu-guard`) | `crates/rf-win/src/ctxmenu.rs`, `extpin.rs`, `menu_guard.rs` |
+| Programs started with file names (custom commands, files dropped on a program or shortcut) | whoever named the file or folder | the launch guard, below | `crates/rf-app/src/program_launch.rs` |
 
 **Elevation rules**, as `rf-elevate` states them. A new helper job keeps all of them.
 1. The caller is hostile. Any program of the user can open the pipe, so the check is in the helper.
@@ -77,14 +82,34 @@ check at each line. A change under the paths in `load_when` takes the security p
 4. The helper never turns "run as administrator" on for a shortcut.
 5. It returns only names the caller could list itself (`listable_folders`).
 
+**Launch guard.** A file or folder name must never run as a command. The exact rules and the attacks tried
+are SPEC-0001, D4 to D7; the code is `program_launch.rs`.
+1. Custom commands and file drops start through `launch` or `start` and say their `Rights`. Dropped files
+   are `AsUser`, never elevated. A new feature that hands file names to a program uses the same way.
+2. `refusal` runs before anything starts and before any administrator prompt. It refuses characters cmd or
+   a Unix shell acts on, a path for PowerShell with no `-File` before it, a path cmd would split when
+   another program starts that cmd, and `{folder}` inside a longer argument that a shell reads.
+3. `check_start_folder`: cmd also puts the name of the folder it starts in into the line (`%CD%`, `%__CD__%`, `!CD!`), so
+   that name is held to the same rule.
+4. cmd does not start in a network folder but in `C:\Windows`, without an error. A command cmd reads is refused when its
+   folder begins with two slashes. Files dropped on a program are exempt: there is no working folder to choose.
+5. An elevated batch file runs through the system folder's own `cmd.exe` with a line built here, never
+   through `ComSpec`. An elevated start does not use the open folder unless the command names it.
+
+It cannot see everything, because it knows shells by name only. Paths reach these unchecked: a shell under
+another file name, a shell behind a variable of the user's, a script or unlisted program that hands its
+arguments to a shell. The start folder is checked for cmd only: `$PWD` without quotes in a `bash -c` text is not.
+A `%NAME%` whose value holds a lone quote also escapes the quote check.
+
 **Same user is not a boundary for the app itself.** `SECURITY.md` puts attackers who already run code
 as the user out of scope, while the helper treats those same programs as the threat. Both hold: the
 helper adds rights that such a program does not have.
 
 ## Sharp edges
 
-All 2026-12-21, from static reading, not reproduced. Severity not assessed.
+2026-12-21 unless dated, from static reading, not reproduced. Severity not assessed.
 
+- 2026-12-22: SPEC-0001's security signature is open; the network-folder rule (4) has had no security re-check (plan §12, row 74).
 - The helper confirms a shared shortcut only when target, arguments or working directory change.
   Comment, icon, hotkey and window state change without a question (`win.rs:543-556`).
 - `rf-dialog/src/lib.rs:67` loads `comdlg32.dll` by bare name. Whether that is acceptable is open.
@@ -97,10 +122,11 @@ All 2026-12-21, from static reading, not reproduced. Severity not assessed.
   major lines; see `libraries/mdns-sd.md`.
 - An archive password given to `Rar.exe` is visible in the process list (`rf-archive/src/winrar.rs:126`).
 - A release can go out untested or unsigned without an error: `subsystem.build-release`, "Sharp edges".
-- FTP sends credentials in clear text; no FTPS flag was seen (`ftp.rs:126`).
+- FTP sends credentials in clear text; no FTPS flag was seen (`ftp.rs:128`).
 
 ## Leaves
 
+- `specs/SPEC-0001-custom-context-menu-commands.md`: load when a launch rule, a placeholder or an elevated start changes.
 - `architecture/signpath.md`: load when signing, `.signpath/` or the signing steps change.
 - `legal/user-data-transmission.md`: load when a change sends something about the user off the PC.
 - `legal/index.md`: load when a question turns on a law, a licence or outside terms.

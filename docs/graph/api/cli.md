@@ -1,6 +1,6 @@
 # Command line of rustyfiles.exe
 
-Owner: `subsystem.app-features`. Source: `crates/rf-app/src/lib.rs:1142-1361`,
+Owner: `subsystem.app-features`. Source: `crates/rf-app/src/lib.rs:1143-1362`,
 one dispatcher over the arguments. Read, not run.
 
 **Only the first argument selects a mode.** A flag in any other position is
@@ -50,7 +50,7 @@ Not for outside callers; they may change with any release.
   `--panic`, `--test-shell`. Unknown arguments are ignored on purpose, so that
   sign-in never ends without a shell (`crates/rf-shellguard/src/cli.rs`).
 - `rustyfiles-elevated.exe`: exactly `install --user <sid>`,
-  `uninstall --user <sid>` and `serve` (`crates/rf-elevate/src/lib.rs:462`).
+  `uninstall --user <sid>` and `serve` (`crates/rf-elevate/src/lib.rs:465`).
 - macOS: `rustyfiles --state` (`macos/Sources/RustyFiles/StateAPI.swift`).
 
 ## Environment

@@ -8,7 +8,7 @@ Searched on 2026-12-21 for the names of common model providers and runtimes
 `macos/`, `scripts/`, `tools/`, `fuzz/`, `packaging/`, `.github/`, `Cargo.toml`
 and `addons.json`, and for most of them in both main lockfiles. Every hit
 in code names another program: a hotkey conflict message
-(`crates/rf-app/src/settings_view.rs:1761` and its English pair), Dock code and
+(`crates/rf-app/src/settings_view.rs:1832` and its English pair), Dock code and
 tests about app identity (`crates/rf-win/src/dock/`), and a comment about a
 third-party menu command (`crates/rf-win/src/sta.rs:178`).
 

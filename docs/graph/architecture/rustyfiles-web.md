@@ -9,7 +9,7 @@ The other hosts the app contacts are in [`../api/web-endpoints.md`](../api/web-e
 | Use | How | Source |
 |---|---|---|
 | Short link for a speed-test result | the app sends a POST itself | `bench_view.rs:410` `short_link` |
-| Website, help and result pages | opened in the user's browser | `settings_view.rs:7189,7275`, `macos/Sources/RustyFiles/SettingsView.swift:481` |
+| Website, help and result pages | opened in the user's browser | `settings_view.rs:7265,7351`, `macos/Sources/RustyFiles/SettingsView.swift:481` |
 
 The add-on and theme catalogues are not on this site. They are files on `main`, read from GitHub.
 

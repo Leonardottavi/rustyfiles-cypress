@@ -66,7 +66,7 @@ fault is costly.
 
 **Elevated helper.**
 - A change in the helper raises `HELPER_VERSION` and adds a line to its history
-  (`rf-elevate/src/lib.rs:30-38`); otherwise the old Program Files copy stays in use.
+  (`rf-elevate/src/lib.rs:30-39`); otherwise the old Program Files copy stays in use.
 - The security rules are in `crosscut.trust-boundaries`.
 
 **Shell guard.**
@@ -91,9 +91,9 @@ All 2026-12-21, from static reading, not reproduced.
   can break it without a compile error.
 - `Show` pumps the host's messages while it waits, so the host can re-enter.
 - The helper serves one client at a time with no read timeout; only its 60 s idle exit ends a stuck
-  client (`win.rs:920-943`).
+  client (`win.rs:934-957`).
 - The guard's `lib.rs` and `Cargo.toml` say the `Shell` value will point at it "one day". The Settings
-  switch writes it now (`crates/rf-win/src/shell_switch.rs:58`).
+  switch writes it now (`crates/rf-win/src/shell_switch.rs:61`).
 - Most `win/` files in the guard are marked "NOT RUN by the author"; for the parts the `real_*.rs` tests cover
   that is out of date. Never run the rest (registry, hotkey, taskbar, work area, starting Explorer) in a test or
   a build session; use `--check`, `--dry-run` or `--test-shell`.

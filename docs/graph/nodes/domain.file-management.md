@@ -30,7 +30,7 @@ load_when:
   - "browse an archive as a folder, extract here"
   - "folder organizer rules, bulk rename, colour tags"
   - "open a phone, FTP folder, shell folder, location"
-est_tokens: 1600
+est_tokens: 1750
 ---
 
 # file-management
@@ -62,20 +62,30 @@ the program does each. The promises about data are `crosscut.data-integrity`.
 | Ordinary copy or move | own engine; what it cannot do goes to the shell engine | own engine; the rest is reported |
 | Paste into the same folder, links, virtual folders | shell engine | refused, nothing changed |
 | Permanent delete | own engine, leftovers to the shell engine | own engine, leftovers reported |
-| Delete to the bin | one rename into the bin where that is safe, else shell engine | refused |
+| Delete to the bin | one rename into the bin where that is safe, else shell engine; a long path or a name ending in a dot or space never goes to the engine (`data-integrity.names-and-lengths`) | refused |
 | Restore from or delete in the bin | the bin's own verbs | refused |
 
 The one-rename path needs a fixed NTFS drive, an existing bin that is switched on, and room in it
 (`fastrecycle.rs` header). A refusal is a true message, never a hang.
 
-**Where a delete goes** (`ops.rs:935-960`). It is permanent when the user asked for that, when the
-item is on a network share or a WSL drive, when its name is a device name (`nul`), or when
-`delete_to_bin` is off. A device name is always asked about. Otherwise `confirm_delete` decides; its
-"permanent only" value also follows the bin's own confirmation setting in Windows.
+**Where a delete goes** (`ops.rs` `delete_paths`, `plan_delete`, `DeletePlace`). Each item goes by its own
+place, never by the first one's, because search results and tags mix places:
+
+| Place of the item | What a delete does |
+|---|---|
+| FTP or SFTP server | the server deletes it, for good |
+| Inside an archive | leaves the archive, for good; one rewrite per archive, whatever the case of its path |
+| Network share, WSL drive, or a device name (`nul`) | permanent |
+| Anywhere else | the bin; permanent when the user asked for that or `delete_to_bin` is off |
+
+The places are looked up off the interface thread, since a share or a sleeping drive can take seconds; the
+question comes after, one for the whole selection, with a sentence for each thing that happens. A device
+name, a server and an archive are always asked about. Otherwise `confirm_delete` decides; its "permanent
+only" value also follows the bin's own confirmation setting in Windows.
 
 **Undo** is the program's own list of inverse operations, not Explorer's.
 
-**Search order** in a folder (`folder_view.rs:4072-4173`): own name index, then Windows Search where
+**Search order** in a folder (`folder_view.rs:4226-4327`): own name index, then Windows Search where
 the folder is indexed, then a walk. `kind:` words become extension lists.
 
 **Archives** open as folders; opening or copying a member extracts it to a temporary folder first.
