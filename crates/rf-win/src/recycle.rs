@@ -218,18 +218,20 @@ pub fn restore_moved(pairs: &[(std::path::PathBuf, std::path::PathBuf)], cancel:
         if cancel() {
             break;
         }
+        // (the old place of `a.txt.` is not taken by an `a.txt`)
+        let to = crate::wide::as_written(orig);
         if std::fs::symlink_metadata(bin).is_err() {
             out.gone += 1;
             continue;
         }
-        if std::fs::symlink_metadata(orig).is_ok() {
+        if std::fs::symlink_metadata(&to).is_ok() {
             out.taken.push((orig.clone(), bin.clone()));
             continue;
         }
-        if let Some(dir) = orig.parent() {
+        if let Some(dir) = to.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        match std::fs::rename(bin, orig) {
+        match std::fs::rename(bin, &to) {
             Ok(()) => {
                 out.done.push((orig.clone(), bin.clone()));
                 if let Some(info) = info_record_of(bin) {

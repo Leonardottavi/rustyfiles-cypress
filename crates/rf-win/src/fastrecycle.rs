@@ -24,7 +24,7 @@ use windows::Win32::Storage::FileSystem::{GetVolumeInformationW, MOVE_FILE_FLAGS
 use windows::core::PCWSTR;
 
 use crate::fileops::Tracker;
-use crate::wide::{long_path, wide};
+use crate::wide::{as_written, long_path, wide};
 
 /// The `$I` file's content for an item of `size` bytes that came from `original`, recycled at `deleted` (FILETIME).
 pub fn info_bytes(size: u64, deleted: u64, original: &str) -> Vec<u8> {
@@ -41,9 +41,11 @@ pub fn info_bytes(size: u64, deleted: u64, original: &str) -> Vec<u8> {
 }
 
 /// The name an item gets in the bin, from six characters: `$R` + them + the item's extension (as Windows names them; a folder
-/// with a dot in its name keeps that "extension" too).
+/// with a dot in its name keeps that "extension" too). Without a dot or a space at the end: Windows drops them from a plain path, so the
+/// record of `a.txt.` lost its dot, the item kept it, and the bin could not give the item back.
 pub fn bin_names(item: &Path, six: &str) -> (String, String) {
     let ext = item.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let ext = ext.trim_end_matches(['.', ' ']);
     (format!("$R{six}{ext}"), format!("$I{six}{ext}"))
 }
 
@@ -74,6 +76,7 @@ fn attrs_of(m: &std::fs::Metadata) -> u32 {
 /// Bytes in a file or a folder and everything under it (links and junctions are not followed: their targets are not moved).
 /// The second answer says whether the item or anything under it lives only in the cloud. Such a folder is not entered.
 fn size_of(p: &Path) -> (u64, bool) {
+    let p = &as_written(p);
     let Ok(m) = std::fs::symlink_metadata(p) else { return (0, false) };
     let cloud = online_only(attrs_of(&m));
     if !m.is_dir() || cloud {
@@ -102,6 +105,7 @@ fn size_of(p: &Path) -> (u64, bool) {
 /// [`size_of`] with a folder's subfolders shared among a few threads (20 subfolders of 1,000 files: 4.5 ms on one thread, 2.1 ms
 /// on eight).
 pub(crate) fn size_of_parallel(p: &Path) -> (u64, bool) {
+    let p = &as_written(p);
     let Ok(m) = std::fs::symlink_metadata(p) else { return (0, false) };
     let cloud = online_only(attrs_of(&m));
     if !m.is_dir() || cloud {
@@ -293,7 +297,7 @@ struct Done {
 /// One item: its `$I` written first, then the item renamed to its `$R` name; when the rename fails the `$I` goes again and
 /// `None` says the engine is to try.
 fn recycle_one(p: &Path, original: &str, size: u64, deleted: u64, bin: &Path, seed: &mut u64) -> Option<Done> {
-    let is_dir = std::fs::symlink_metadata(p).ok()?.is_dir();
+    let is_dir = std::fs::symlink_metadata(as_written(p)).ok()?.is_dir();
     for _ in 0..20 {
         *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let (r, i) = bin_names(p, &six_of(*seed >> 16));
@@ -469,6 +473,8 @@ mod tests {
     fn names_keep_the_extension() {
         assert_eq!(bin_names(Path::new(r"C:\x\a.tar.gz"), "ABC123"), ("$RABC123.gz".into(), "$IABC123.gz".into()));
         assert_eq!(bin_names(Path::new(r"C:\x\folder"), "ABC123"), ("$RABC123".into(), "$IABC123".into()));
+        assert_eq!(bin_names(Path::new(r"C:\x\a.txt."), "ABC123"), ("$RABC123".into(), "$IABC123".into()));
+        assert_eq!(bin_names(Path::new(r"C:\x\a.txt "), "ABC123"), ("$RABC123.txt".into(), "$IABC123.txt".into()));
         let s = six_of(u64::MAX);
         assert_eq!(s.len(), 6);
         assert!(s.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));

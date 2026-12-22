@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::fileops::Tracker;
+use crate::wide::as_written;
 
 fn is_reparse(m: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
@@ -128,7 +129,9 @@ fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut to_shell = Vec::new();
     for p in paths {
-        let m = match std::fs::symlink_metadata(p) {
+        // (by the plain path `a.txt.` is `a.txt`, its neighbour, and that one was deleted for good)
+        let at = as_written(p);
+        let m = match std::fs::symlink_metadata(&at) {
             Ok(m) => m,
             // with no shell to hand it to, an item that is already gone is simply done
             Err(e) if !shell_fallback && e.kind() == std::io::ErrorKind::NotFound => continue,
@@ -138,10 +141,10 @@ fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_
             }
         };
         if is_reparse(&m) {
-            if dir_attr(&m) { links.push(p.clone()) } else { files.push(p.clone()) }
+            if dir_attr(&m) { links.push(at) } else { files.push(at) }
         } else if m.is_dir() {
             let (mut f, mut l, mut d) = (Vec::new(), Vec::new(), Vec::new());
-            if walk(p, &mut f, &mut l, &mut d).is_err() {
+            if walk(&at, &mut f, &mut l, &mut d).is_err() {
                 // can't list it all (access denied somewhere): the shell handles the whole item
                 to_shell.push(p.clone());
                 continue;
@@ -150,7 +153,7 @@ fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_
             links.extend(l);
             dirs.extend(d);
         } else {
-            files.push(p.clone());
+            files.push(at);
         }
     }
     let total = (files.len() + links.len() + dirs.len()).max(1);
@@ -195,7 +198,7 @@ fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_
     }
     report(None);
     // whatever is still there goes to the shell (it shows what is wrong, offers elevation)
-    let left: Vec<PathBuf> = paths.iter().filter(|p| std::fs::symlink_metadata(p).is_ok() && !to_shell.contains(p)).cloned().collect();
+    let left: Vec<PathBuf> = paths.iter().filter(|p| std::fs::symlink_metadata(as_written(p)).is_ok() && !to_shell.contains(p)).cloned().collect();
     to_shell.extend(left);
     let mut ok = true;
     if !shell_fallback {
@@ -267,5 +270,24 @@ mod tests {
         assert!(!victim.exists() && !lone.exists());
         assert_eq!(std::fs::read(keep.join("önemli.txt")).unwrap(), b"dokunma");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Windows drops a dot or a space at the end of a name in a plain path: `a.txt` was deleted for good in place of `a.txt.`.
+    #[test]
+    fn a_name_ending_in_a_dot_or_a_space_is_deleted_and_its_neighbour_stays() {
+        let base = std::env::temp_dir().join(format!("rf-fastdel-dot-{}", std::process::id()));
+        let real = |p: &str| PathBuf::from(format!(r"\\?\{}\{p}", base.display()));
+        let _ = std::fs::remove_dir_all(real(""));
+        for (selected, inside, neighbour) in [("a.txt.", "", "a.txt"), ("b.txt ", "", "b.txt"), ("data.", r"\in.txt", r"data\in.txt"), (r"up.\in.txt", "", r"up\in.txt"), ("tree", r"\sub.\in.txt", "other.txt")] {
+            let file = real(&format!("{selected}{inside}"));
+            for p in [&file, &real(neighbour)] {
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, b"x").unwrap();
+            }
+            assert!(delete_permanent(&[base.join(selected)], tracker(), 2).unwrap());
+            assert!(real(neighbour).exists(), "{neighbour:?} was deleted in place of {selected:?}");
+            assert!(!real(selected).exists(), "{selected:?} is still there");
+        }
+        std::fs::remove_dir_all(real("")).unwrap();
     }
 }

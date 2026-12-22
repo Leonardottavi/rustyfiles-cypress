@@ -181,9 +181,11 @@ impl Recycler for ShellRecycler {
     fn recycle(&self, paths: &[PathBuf]) -> anyhow::Result<Vec<(PathBuf, PathBuf)>> {
         let before = self.tracker.results.lock().unwrap().len();
         // `false`: to the Recycle Bin, never permanently
-        crate::fileops::delete_tracked(paths, false, self.tracker.clone())?;
+        let r = crate::fileops::delete_tracked(paths, false, self.tracker.clone());
         let results = self.tracker.results.lock().unwrap();
-        Ok(results[before.min(results.len())..].to_vec())
+        let done = results[before.min(results.len())..].to_vec();
+        // (one file the bin did not get is an error, and the others are in the bin all the same: undo needs them)
+        if done.is_empty() { r.map(|_| done) } else { Ok(done) }
     }
 }
 

@@ -20,7 +20,7 @@ use windows::core::PCWSTR;
 
 use crate::engine_guard::{self as guard, Life, NoShellEngine, Op, Plan};
 use crate::shell::ensure_com;
-use crate::wide::wide;
+use crate::wide::{as_written, reads_as_another, wide};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transfer {
@@ -413,17 +413,19 @@ pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
 /// The engine part of every delete. With no shell: a permanent delete is our own parallel delete alone (what it cannot remove is an
 /// error that says so), the Recycle Bin is refused.
 fn delete_through_engine(paths: &[PathBuf], permanent: bool, flags: u32, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
-    // An item named like a device (`nul`) is removed here by its `\\?\` name: neither the engine nor a plain file call reaches it
-    // ([`device_named`]). Only for a permanent delete: the Recycle Bin cannot take such an item.
+    // An item named like a device (`nul`), or whose name Windows cuts to its neighbour's (`a.txt.`: the engine deleted `a.txt`), is
+    // removed here by its `\\?\` name: neither the engine nor a plain file call reaches it ([`device_named`], [`reads_as_another`]).
+    // Only for a permanent delete: the Recycle Bin cannot take the first, and the second goes there our own way (below).
+    let by_name = |p: &PathBuf| device_named(p) || reads_as_another(p);
     let rest: Vec<PathBuf>;
-    let paths = if permanent && paths.iter().any(|p| device_named(p)) {
-        for p in paths.iter().filter(|p| device_named(p)) {
-            remove_device_named(p)?;
+    let paths = if permanent && paths.iter().any(by_name) {
+        for p in paths.iter().filter(|p| by_name(p)) {
+            remove_by_name(p)?;
             if let Some(dir) = p.parent() {
                 crate::shell::notify_updated(dir);
             }
         }
-        rest = paths.iter().filter(|p| !device_named(p)).cloned().collect();
+        rest = paths.iter().filter(|p| !by_name(p)).cloned().collect();
         if rest.is_empty() {
             return Ok(true);
         }
@@ -442,6 +444,17 @@ fn delete_through_engine(paths: &[PathBuf], permanent: bool, flags: u32, tracker
         return Ok(done);
     }
     needs_shell(op_kind)?;
+    if !permanent && paths.iter().any(|p| reads_as_another(p)) {
+        let (cut, whole): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|p| reads_as_another(p));
+        // (one at a time: our own way takes nothing at all of a set that lies on several drives)
+        let left = cut.iter().filter(|p| !crate::fastrecycle::recycle(std::slice::from_ref(*p), &tracker).is_empty()).count();
+        if tracker.cancel.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let done = whole.is_empty() || delete_through_engine(&whole, permanent, flags, tracker)?;
+        anyhow::ensure!(left == 0, crate::tr::tr("Geri Dönüşüm Kutusu'na taşınmadı: {n} öğe. Adı ya da üstündeki bir klasörün adı nokta veya boşlukla bitiyor; Windows onun yerine başka bir öğeyi silebilirdi. Başka bir programda açıksa kapatıp yeniden deneyin ya da kalıcı olarak silin.").replace("{n}", &left.to_string()));
+        return Ok(done);
+    }
     let run_once = move |paths: &[PathBuf], flags: u32, tracker: Arc<Tracker>| {
         let paths = paths.to_vec();
         engine(op_kind, move |life| {
@@ -495,13 +508,14 @@ pub fn device_named(p: &Path) -> bool {
     n > 0 && n < full.len() && full.starts_with(&dev)
 }
 
-/// Removes an item [`device_named`] for good, by its `\\?\` name, which Windows takes as written.
-fn remove_device_named(p: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStringExt;
-    let mut w = crate::wide::long_path(p);
-    w.pop(); // NUL
-    let p = PathBuf::from(std::ffi::OsString::from_wide(&w));
-    if std::fs::symlink_metadata(&p)?.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) }
+/// Removes an item for good by its `\\?\` name, which Windows takes as written.
+fn remove_by_name(p: &Path) -> std::io::Result<()> {
+    let p = as_written(p);
+    if std::fs::symlink_metadata(&p)?.is_dir() {
+        return std::fs::remove_dir_all(&p);
+    }
+    // (a link to a folder is no file: `remove_dir` takes the link alone)
+    std::fs::remove_file(&p).or_else(|e| std::fs::remove_dir(&p).map_err(|_| e))
 }
 
 pub fn rename(path: &Path, new_name: &str) -> anyhow::Result<bool> {
@@ -1233,6 +1247,46 @@ mod tests {
         assert!(!verbatim.exists());
         assert!(d.join("nulx.txt").exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The engine reads `a.txt.` as `a.txt` and deleted that one, without a question. (What reaches the user's bin is taken out of it.)
+    #[test]
+    fn the_engine_never_gets_a_name_that_ends_in_a_dot_or_a_space() {
+        use std::os::windows::fs::OpenOptionsExt;
+        if guard::not_run_without_shell("fileops::tests::the_engine_never_gets_a_name_that_ends_in_a_dot_or_a_space") {
+            return;
+        }
+        let d = scratch("dot-name");
+        let real = |p: &Path| PathBuf::from(format!(r"\\?\{}", p.display()));
+        for (name, neighbour) in [("a.txt.", "a.txt"), ("b.txt ", "b.txt"), (r"up.\in.txt", r"up\in.txt")] {
+            let (item, neighbour) = (d.join(name), d.join(neighbour));
+            for permanent in [false, true] {
+                for (p, text) in [(&item, "selected"), (&neighbour, "neighbour")] {
+                    std::fs::create_dir_all(real(p).parent().unwrap()).unwrap();
+                    std::fs::write(real(p), text).unwrap();
+                }
+                let delete = || {
+                    let t = quiet_tracker();
+                    let r = delete_tracked(std::slice::from_ref(&item), permanent, t.clone());
+                    let pairs = t.results.lock().unwrap().clone();
+                    let back = crate::recycle::restore_moved(&pairs, &|| false).done.len();
+                    assert!(pairs.iter().all(|(from, _)| *from == item), "in the bin in place of {name:?}: {pairs:?}");
+                    assert_eq!(std::fs::read_to_string(&neighbour).unwrap_or_default(), "neighbour", "deleted in place of {name:?}, permanently: {permanent}");
+                    (r, pairs.len(), back)
+                };
+                // another program holds it: it stays, and the delete says so
+                let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(real(&item)).unwrap();
+                assert!(delete().0.is_err());
+                drop(held);
+                assert!(real(&item).exists());
+                let (r, binned, back) = delete();
+                assert_eq!(binned, back, "it does not come back from the bin");
+                // (in the bin and back, or left where it is by a drive whose bin is not sure)
+                assert_eq!(real(&item).exists(), !permanent);
+                assert!(r.is_ok() || !permanent && binned == 0);
+            }
+        }
+        std::fs::remove_dir_all(real(&d)).unwrap();
     }
 
     #[test]

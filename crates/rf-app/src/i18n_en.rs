@@ -3243,6 +3243,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Arama: {query}", "Search: {query}"),
     ("Disk kullanımı — {name}", "Disk usage — {name}"),
     ("Geri Dönüşüm Kutusu zamanında yanıt vermedi", "The Recycle Bin did not answer in time"),
+    ("Geri Dönüşüm Kutusu'na taşınmadı: {n} öğe. Adı ya da üstündeki bir klasörün adı nokta veya boşlukla bitiyor; Windows onun yerine başka bir öğeyi silebilirdi. Başka bir programda açıksa kapatıp yeniden deneyin ya da kalıcı olarak silin.", "Not moved to the Recycle Bin: {n} item(s). The name, or that of a folder above it, ends in a dot or a space, and Windows could have deleted another item instead. If another program has it open, close it and try again, or delete it permanently."),
     ("Geçersiz düzenli ifade: {error}", "Invalid regular expression: {error}"),
     ("geçersiz ad", "invalid name"),
     ("Klasör bulunamadı: {path}", "Folder not found: {path}"),
