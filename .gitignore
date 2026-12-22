@@ -11,9 +11,9 @@
 /crates/rf-mac/target/
 /.agent-screenshots/
 
-# CYPRESS growth scratch and backups
-.cypress/*
-!.cypress/seed.json
-!.cypress/coverage.json
+# CYPRESS: the agent framework and its project graph stay out of the repository
+/.cypress/
+/docs/graph/
+/EXPERT_SEED_INSTALL_PROMPT.md
 *.bak-*
 __pycache__/
