@@ -76,7 +76,7 @@ notice strip. A new place that asks the shell or a packaged command for menu row
 submenu, not one drawing a row or answering a key. Also not covered: a crash while a command runs or later
 on a handler's own thread. The guard cannot name the faulty extension.
 
-**Windows' classic menu is the default** on Windows (`menu.always_classic` in `rf-settings`); a value saved in the file
+**Windows' classic menu is a switch, off by default** (the owner's choice, 2026-12-23) (`menu.always_classic` in `rf-settings`); a value saved in the file
 stays, and an older version saved `false` with the whole file. The menu carries the app's own rows and the custom
 commands (`rf-app/src/ctx_menu/classic.rs`). While the menu guard is off the app's own menu opens. Know a row by its
 verb, never by its translated text; only one classic menu may be pending or open; compare the selection as a set.
