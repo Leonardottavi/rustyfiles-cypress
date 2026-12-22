@@ -195,6 +195,18 @@ impl ShellStateFile {
         }
     }
 
+    /// The fall-back the app still has to explain to the user: Explorer is this session's shell and the user has not been told why.
+    /// Safe Mode and the Shift skip leave the switch on and hold for one sign-in: once the switch is off they explain nothing.
+    pub fn fallback_to_tell(&self, explorer_is_shell: bool, switch_on: bool) -> Option<Reason> {
+        let told = self.doc.get("fallback_told").and_then(Json::as_bool).unwrap_or(false);
+        self.fallback_reason().filter(|r| explorer_is_shell && !told && (r.deletes_value() || switch_on))
+    }
+
+    /// The user has read why Explorer came back. The reason itself stays: `unresolved` needs it.
+    pub fn set_fallback_told(&mut self) {
+        self.doc.set("fallback_told", Json::Bool(true));
+    }
+
     /// The host sets this before it changes work areas or hides the taskbar, and clears it after it put them back.
     pub fn pending_restore(&self) -> bool {
         self.doc.get("pending_restore").and_then(Json::as_bool).unwrap_or(false)
@@ -313,6 +325,7 @@ impl ShellStateFile {
             }
             Persist::FallbackStart { reason, crashes } => {
                 self.set_crashes(crashes);
+                self.doc.remove("fallback_told");
                 self.doc.set("fallback_reason", Json::Str(reason.as_str().into()));
                 // Pessimistic until the value is really gone: a guard that dies in the middle is finished next start.
                 self.doc.set("value_cleared", Json::Bool(!reason.deletes_value()));
@@ -331,7 +344,7 @@ impl ShellStateFile {
 
     /// For the Settings switch: turning it on again forgets the last fall-back.
     pub fn clear_fallback(&mut self) {
-        for k in ["fallback_reason", "value_cleared", "fallback_explorer_up"] {
+        for k in ["fallback_reason", "fallback_told", "value_cleared", "fallback_explorer_up"] {
             self.doc.remove(k);
         }
         self.set_crashes(&[]);
@@ -448,6 +461,24 @@ mod tests {
         assert!(f.is_corrupt());
         assert!(p.exists() && !d.join("shell-state.json.corrupt").exists());
         cleanup(&d);
+    }
+
+    #[test]
+    fn a_fall_back_is_told_once() {
+        let crash = |f: &mut ShellStateFile| f.apply(&Persist::FallbackStart { reason: Reason::CrashLoop, crashes: vec![] });
+        let mut f = ShellStateFile::empty();
+        assert_eq!(f.fallback_to_tell(true, false), None, "nothing happened");
+        crash(&mut f);
+        assert_eq!(f.fallback_to_tell(false, true), None, "rustyfiles is the shell");
+        assert_eq!(f.fallback_to_tell(true, false), Some(Reason::CrashLoop));
+        f.set_fallback_told();
+        assert_eq!(f.fallback_to_tell(true, false), None);
+        assert_eq!(f.unresolved(), Some(Reason::CrashLoop), "the guard still finishes what it began");
+        crash(&mut f);
+        assert_eq!(f.fallback_to_tell(true, false), Some(Reason::CrashLoop), "it happened again");
+        f.apply(&Persist::FallbackStart { reason: Reason::SafeMode, crashes: vec![] });
+        assert_eq!(f.fallback_to_tell(true, true), Some(Reason::SafeMode));
+        assert_eq!(f.fallback_to_tell(true, false), None, "the user has switched shell mode off since");
     }
 
     #[test]

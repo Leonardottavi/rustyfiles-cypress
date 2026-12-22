@@ -31,7 +31,7 @@ impl Drop for Pidl {
 }
 
 pub(crate) fn parse(path: &Path) -> anyhow::Result<Pidl> {
-    let w = crate::wide::shell_name(path);
+    let w = crate::wide::shell_name(path)?;
     let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
     unsafe { SHParseDisplayName(PCWSTR(w.as_ptr()), None, &mut pidl, 0, None)? };
     Ok(Pidl(pidl))
@@ -54,7 +54,8 @@ pub fn data_object(items: &[PathBuf]) -> anyhow::Result<IDataObject> {
     // (each kept whole: relative ones are the child itself, full ones give their last part)
     let mut kept: Vec<(Pidl, bool)> = Vec::with_capacity(items.len());
     for p in &items {
-        let by_name = shell_folder.as_ref().zip(p.file_name()).and_then(|(sf, name)| {
+        // (a name that Windows reads as another item's is not asked for inside the folder either: `parse` refuses it)
+        let by_name = shell_folder.as_ref().zip(p.file_name()).filter(|_| !crate::wide::reads_as_another(p)).and_then(|(sf, name)| {
             let w: Vec<u16> = name.to_string_lossy().encode_utf16().chain(Some(0)).collect();
             let mut child: *mut ITEMIDLIST = std::ptr::null_mut();
             unsafe { sf.ParseDisplayName(HWND::default(), None, PCWSTR(w.as_ptr()), None, &mut child, std::ptr::null_mut()) }.ok()?;

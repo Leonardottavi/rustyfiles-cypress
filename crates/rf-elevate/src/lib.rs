@@ -35,7 +35,8 @@ pub mod mft;
 /// 6: the `deleteshared` request (items of the Public Desktop, after the helper's own question).
 /// 7: the `usbstop` and `usbresume` requests (force-stopping an in-use USB drive and bringing it back, #3065).
 /// 8: `usbstop` and `usbresume` are confirmed by the helper itself, as `deleteshared` and shortcut changes are.
-pub const HELPER_VERSION: u32 = 8;
+/// 9: `deleteshared` takes a name as written (`x.` is not `x`) and refuses `.. ` and the like.
+pub const HELPER_VERSION: u32 = 9;
 
 /// The helper's file name, beside `rustyfiles.exe` in the app's folder and in Program Files.
 pub const EXE_NAME: &str = "rustyfiles-elevated.exe";
@@ -202,7 +203,8 @@ pub fn valid_usb_id(s: &str) -> bool {
         && s[..4].eq_ignore_ascii_case("usb\\")
 }
 
-/// Whether `path` is an item directly inside `dir`: one name below it, not `dir` itself, no `..` or `.` anywhere. Pure (the helper
+/// Whether `path` is an item directly inside `dir`: one name below it, not `dir` itself, no `..` or `.` anywhere, also not with the
+/// dots and spaces Windows drops from the end of a name (`.. ` is the folder above), and no `:` (a stream of an item). Pure (the helper
 /// passes the canonical Public Desktop and checks the item's folder on the disk too).
 pub fn is_direct_child_of(path: &std::path::Path, dir: &std::path::Path) -> bool {
     if path.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir)) {
@@ -212,7 +214,8 @@ pub fn is_direct_child_of(path: &std::path::Path, dir: &std::path::Path) -> bool
     if d.is_empty() || p.len() <= d.len() + 1 || !p.starts_with(&d) || p.as_bytes()[d.len()] != b'\\' {
         return false;
     }
-    !p[d.len() + 1..].contains('\\')
+    let name = &p[d.len() + 1..];
+    !name.contains(['\\', ':']) && !name.trim_end_matches(['.', ' ']).is_empty()
 }
 
 fn hex_encode(s: &str) -> String {
@@ -519,9 +522,10 @@ mod tests {
     }
 
     #[test]
-    fn the_helper_version_was_raised_for_the_usb_requests() {
-        // 7 brought the USB requests, 8 the helper's own question before them: an installed copy older than that is replaced
-        assert_eq!(HELPER_VERSION, 8);
+    fn the_helper_version_was_raised_for_the_names_taken_as_written() {
+        // 8 brought the helper's own question before the USB requests, 9 the exact names of `deleteshared`: an installed copy older than
+        // that is replaced
+        assert_eq!(HELPER_VERSION, 9);
     }
 
     #[test]
@@ -713,6 +717,18 @@ mod tests {
         assert!(!is_direct_child_of(std::path::Path::new(r"C:\Users\Public\Desktop2\a.lnk"), d));
         assert!(!is_direct_child_of(std::path::Path::new(r"C:\Users\Public\Desktop\..\Documents"), d));
         assert!(!is_direct_child_of(std::path::Path::new(r"C:\Windows\a.dll"), d));
+        // Windows drops dots and spaces at the end of a name: these mean the folder itself or the one above it
+        for name in [".", "..", ". ", ".. ", ".. .", "...", " ", r".. \"] {
+            for folder in [r"C:\Users\Public\Desktop\", r"\\?\C:\Users\Public\Desktop\", "C:/Users/Public/Desktop/"] {
+                assert!(!is_direct_child_of(std::path::Path::new(&format!("{folder}{name}")), d), "{folder}{name:?}");
+            }
+        }
+        for name in ["a.lnk:x", "a.lnk::$DATA", "C:a.lnk"] {
+            assert!(!is_direct_child_of(std::path::Path::new(&format!(r"C:\Users\Public\Desktop\{name}")), d), "{name:?} is a stream or a drive, not an item");
+        }
+        for name in ["a.lnk.", "a.lnk ", "..a", ".a"] {
+            assert!(is_direct_child_of(std::path::Path::new(&format!(r"C:\Users\Public\Desktop\{name}")), d), "{name:?}");
+        }
     }
 
     #[test]

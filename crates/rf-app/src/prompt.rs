@@ -344,7 +344,7 @@ fn show_windowed(parts: Parts, restore: Option<FocusHandle>, owner_hwnd: isize, 
     let ob = window.bounds();
     let origin = point(ob.origin.x + (ob.size.width - px(width)) / 2., ob.origin.y + (ob.size.height - px(height)) / 2.);
     let dark = Palette::for_window(window).dark;
-    let material = cx.global::<crate::settings::Settings>().menu_material;
+    let material = theme::menu_material(cx);
     let (liquid, backdrop, opaque) = dialog_material(material, crate::settings::materials_available(), crate::settings::glass_available());
     let wash = !liquid && !opaque;
     let opts = WindowOptions {
@@ -547,7 +547,7 @@ pub fn current(window: &Window, cx: &App) -> Option<AnyElement> {
                 .id("dialog-veil")
                 .absolute()
                 .inset_0()
-                .bg(hsla(0., 0., 0., 0.25))
+                .bg(theme::SCRIM_LIGHT)
                 .occlude()
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     cx.stop_propagation();
@@ -592,6 +592,8 @@ impl DialogView {
         let tip = side.tip.clone();
         let icon = div()
             .id("dlg-side")
+            .role(Role::Button)
+            .aria_label(tip.clone())
             .size(px(32.))
             .flex()
             .items_center()
@@ -601,8 +603,8 @@ impl DialogView {
             .border_color(p.border)
             .bg(p.hover)
             .text_color(p.text)
-            .hover(|s| s.opacity(0.9))
-            .active(|s| s.opacity(0.8))
+            .hover(|s| s.bg(p.dialog_button_hover()))
+            .active(|s| s.bg(p.dialog_button_pressed()))
             .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
             .child(Icon::new(side.icon).size(px(16.)))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -680,13 +682,17 @@ impl DialogView {
             let mark = div()
                 .size(px(16.))
                 .flex_shrink_0()
-                .rounded(px(4.))
+                .rounded(theme::RADIUS_XS)
                 .border_1()
                 .border_color(if on { p.accent } else { p.border })
                 .when(on, |d| d.bg(p.accent).flex().items_center().justify_center().child(gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Check).size(px(12.)).text_color(p.accent_text)));
             list = list.child(
                 h_flex()
                     .id(("dlg-check", i))
+                    .role(Role::CheckBox)
+                    .aria_label(c.label.clone())
+                    .aria_description(c.note.clone())
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
                     .h(px(30.))
                     .px_2()
                     .gap_2()
@@ -729,6 +735,10 @@ impl Render for DialogView {
             buttons = buttons.child(
                 div()
                     .id(("dlg-btn", ix))
+                    .role(Role::Button)
+                    .aria_label(b.label.clone())
+                    // (the keyboard stays with the dialog; a screen reader is told which button it is on)
+                    .when(keyed, |d| d.aria_active_descendant())
                     .relative()
                     .children(probe)
                     // the keyboard's button: a ring in the text's colour around it, outside its own fill
@@ -799,13 +809,16 @@ impl Render for DialogView {
         let (settled, keep_top) = (self.anchor.clone(), self.body.is_some());
         div()
             .id("dialog-layer")
+            .role(Role::Dialog)
+            .aria_label(self.title.clone())
+            .when_some(self.message.clone(), |d, m| d.aria_description(m))
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center()
             .occlude()
-            .when(!windowed, |d| d.bg(hsla(0., 0., 0., 0.35)))
+            .when(!windowed, |d| d.bg(theme::SCRIM_MODAL))
             .when(windowed, |d| d.items_start())
             .when_some(top, |d, t| d.items_start().pt(px(t)))
             .track_focus(&self.focus)
@@ -849,11 +862,11 @@ impl Render for DialogView {
                     .w(px(if self.rich.is_some() { RICH_W } else { PLAIN_W }))
                     // in a small window the body scrolls and the buttons stay in sight
                     .when(held, |d| d.max_h(window.viewport_size().height - px(24.)))
-                    .when(!windowed, |d| d.rounded(theme::RADIUS).bg(p.card_bg).border_1().border_color(p.border).shadow_lg())
+                    .when(!windowed, |d| p.float_card(d))
                     // a window of its own: its material is its surface (glass or a chosen Mica or Acrylic, each with the
                     // popups' wash over it; Solid as the plain card), and it is as tall as this card (issue 3660)
                     .when(windowed, |d| {
-                        let fill = self.glass.as_ref().map(|g| crate::glass_watch::panel_fill(p.dark, g.fallback())).unwrap_or_else(|| {
+                        let fill = self.glass.as_ref().map(|g| g.fill(&p)).unwrap_or_else(|| {
                             if self.wash { theme::popup_fill(&p).unwrap_or(p.card_bg) } else { p.card_bg }
                         });
                         let fit = move |b: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
@@ -883,9 +896,7 @@ impl Render for DialogView {
                             .when(!self.checks.is_empty(), |d| d.child(self.check_list(&p, cx))),
                     ))
                     .child(div().flex_shrink_0().px_6().py_4().bg(p.hover).border_t_1().border_color(p.divider).child(self.button_row(buttons, &p, cx)))
-                    .with_animation("dialog-in", Animation::new(std::time::Duration::from_millis(160)).with_easing(ease_out_quint()), move |el, t| {
-                        if windowed { el.opacity(t) } else { el.opacity(t).mt(px(10. * (1. - t))) }
-                    }),
+                    .map(|card| theme::arrive(card, "dialog-in", !windowed)),
             )
     }
 }
@@ -902,12 +913,15 @@ pub(crate) fn segmented(id: impl Into<SharedString>, options: &[SharedString], s
         seg = seg.child(
             div()
                 .id(SharedString::from(format!("{id}-{oi}")))
+                .role(Role::RadioButton)
+                .aria_label(o.clone())
+                .aria_toggled(if on { Toggled::True } else { Toggled::False })
                 .flex_1()
                 .h(px(28.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(4.))
+                .rounded(theme::RADIUS_XS)
                 .text_sm()
                 .cursor_pointer()
                 .border_1().border_color(transparent_black())
@@ -919,9 +933,6 @@ pub(crate) fn segmented(id: impl Into<SharedString>, options: &[SharedString], s
     }
     seg
 }
-
-/// The colour of the big symbol: Windows' warning amber.
-const LOCK_AMBER: Hsla = Hsla { h: 38. / 360., s: 0.95, l: 0.52, a: 1. };
 
 /// A dialog in a window of its own: the window is made as tall as the dialog, keeping its middle where it was (or its top, with
 /// `keep_top`), after this paint. Whether the window had the dialog's height already.
@@ -998,8 +1009,8 @@ fn rich_body(title: &SharedString, message: Option<SharedString>, r: &Rich, p: &
                 .items_center()
                 .justify_center()
                 .rounded(px(16.))
-                .bg(Hsla { a: 0.14, ..LOCK_AMBER })
-                .child(Icon::new(r.symbol).size(px(34.)).text_color(LOCK_AMBER)),
+                .bg(p.warning.opacity(0.14))
+                .child(Icon::new(r.symbol).size(px(34.)).text_color(p.warning)),
         )
         .child(
             v_flex()

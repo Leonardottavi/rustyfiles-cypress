@@ -75,7 +75,7 @@ pub fn toggle(key: &'static str, pos: Point<Pixels>, width: f32, body: Body, exp
     let liquid = !explorer_style && crate::glass::liquid(crate::look::window::hwnd_of(owner));
     // Settings › Appearance › the popup menus' material, when it is not Automatic: this flyout follows it as the menus do (issue
     // 380); an opaque one is drawn as the Explorer look's card
-    let material = cx.global::<crate::settings::Settings>().menu_material;
+    let material = crate::theme::menu_material(cx);
     let chosen = material.for_panel(crate::glass::liquid(crate::look::window::hwnd_of(owner)), explorer_style, crate::settings::materials_available(), crate::settings::glass_available());
     let (liquid, explorer_style, backdrop) = match chosen {
         // When the material resolves to Opaque (explorer style), use Transparent for the window
@@ -170,7 +170,7 @@ impl Render for FlyoutView {
         let vh = window.viewport_size().height;
         let width = self.width;
         // over glass a wash, or the plain fill until the glass runs (never a see-through panel with nothing behind it)
-        let fill = self.glass.as_ref().map(|g| glass_watch::panel_fill(p.dark, g.fallback())).or_else(|| crate::theme::popup_fill(&p));
+        let fill = self.glass.as_ref().map(|g| g.fill(&p)).or_else(|| crate::theme::popup_fill(&p));
         v_flex()
             .size_full()
             .when(self.explorer_style, |d| d.rounded(crate::theme::RADIUS).bg(p.card_bg).border_1().border_color(p.border).shadow_lg())

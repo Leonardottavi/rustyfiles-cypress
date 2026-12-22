@@ -39,6 +39,8 @@ pub enum Combo {
     InputPanel(View),
     /// Win+1 .. Win+9: the dock's first .. ninth app (0 .. 8), as on Windows' taskbar (issue 91).
     App(u8),
+    /// Win+T: the keyboard goes to the dock, which stands in for Windows' taskbar (taken like the digits: `Shared::digits_on`).
+    Dock,
     /// Win+Space: the next keyboard layout. On Windows 10 Explorer is the one that answers it, so with no Explorer the keys did
     /// nothing; taken like the input panel keys, only while no Explorer is the shell.
     NextLayout,
@@ -72,6 +74,7 @@ pub const VK_SPACE: u32 = 0x20;
 pub const VK_Q: u32 = 0x51;
 pub const VK_A: u32 = 0x41;
 pub const VK_N: u32 = 0x4E;
+pub const VK_T: u32 = 0x54;
 pub const VK_TAB: u32 = 0x09;
 pub const VK_SHIFT: u32 = 0x10;
 pub const VK_LSHIFT: u32 = 0xA0;
@@ -99,6 +102,7 @@ const fn combo_of(vk: u32, input_panels: bool) -> Option<Combo> {
         VK_S | VK_Q => Some(Combo::Search),
         VK_A => Some(Combo::ControlCentre),
         VK_N => Some(Combo::Notifications),
+        VK_T => Some(Combo::Dock),
         0x31..=0x39 => Some(Combo::App((vk - 0x31) as u8)),
         // (Win+0: the tenth app, as on Windows' taskbar; issue 2701)
         0x30 => Some(Combo::App(9)),

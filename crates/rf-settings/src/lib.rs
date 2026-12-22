@@ -441,6 +441,7 @@ pub const DOCK_WINDOW_TITLE_SIZE: u8 = 12;
 pub enum DockPosition {
     #[default]
     Bottom,
+    Left,
     Right,
 }
 
@@ -448,6 +449,7 @@ impl DockPosition {
     pub fn edge(self) -> rf_win::dock::layout::DockEdge {
         match self {
             Self::Bottom => rf_win::dock::layout::DockEdge::Bottom,
+            Self::Left => rf_win::dock::layout::DockEdge::Left,
             Self::Right => rf_win::dock::layout::DockEdge::Right,
         }
     }
@@ -898,8 +900,8 @@ pub struct MenuPrefs {
     /// Programs' commands left out one by one (Settings › Menu › "Hidden commands"), by name: without access keys, a trailing
     /// ellipsis or case, as `ctx_menu::plain_title` gives it.
     pub hidden_commands: Vec<String>,
-    /// A right click opens Windows' classic menu (the one Shift+right-click gives) instead of ours: for those who set Windows 11 to
-    /// the classic menu everywhere (Discord, 2026-11-29).
+    /// A right click opens Windows' classic menu, with our rows and the user's commands in it, instead of ours: Windows 10's menu, on
+    /// Windows 11 too. On unless the user chose ours.
     pub always_classic: bool,
     /// Shift+right-click opens Windows' classic menu, as it did until issue 833 (off: rustyfiles' menu with every command, which the
     /// settings and tips had promised).
@@ -944,7 +946,7 @@ impl Default for MenuPrefs {
             prefer_classic_commands: false,
             program_commands: ProgramCommands::Both,
             hidden_commands: Vec::new(),
-            always_classic: false,
+            always_classic: cfg!(windows),
             shift_classic: false,
             home_recent_own_menu: false,
             prepare_on_hover: false,
@@ -2934,11 +2936,11 @@ pub static WINDOWS_PLACEHOLDER_ICONS: AtomicU8 = AtomicU8::new(0);
 pub static SOLID_CLEARTYPE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static EXPLORER_METRICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static COMPACT_MENUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub static DOCK_ON_RIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static DOCK_VERTICAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The Dock stands on the screen's right edge: its islands are top, middle and bottom (the texts that name them follow).
-pub fn dock_on_right() -> bool {
-    DOCK_ON_RIGHT.load(Ordering::Relaxed)
+/// The Dock stands at the screen's left or right edge: its islands are top, middle and bottom (the texts that name them follow).
+pub fn dock_is_vertical() -> bool {
+    DOCK_VERTICAL.load(Ordering::Relaxed)
 }
 pub static COMMAND_BAR_HEIGHT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 pub static TEXT_PERCENT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(100);
@@ -3024,14 +3026,13 @@ pub fn compact_menus() -> bool {
     COMPACT_MENUS.load(Ordering::Relaxed)
 }
 
-/// Settings › Appearance › "Text size" as the base size (rem) of a window: the popup menus and lists open windows of their own, which
-/// do not get the main window's, so they set it from here and size their rows by [`text_scale`].
+/// Settings › Appearance › "Text size", on top of Windows' own "Text size", as the base size (rem) of a window: the popup menus and
+/// lists open windows of their own, which do not get the main window's, so they set it from here and size their rows by [`text_scale`].
 pub fn text_rem() -> f32 {
-    rem_for(TEXT_PERCENT.load(Ordering::Relaxed))
+    rem_for(TEXT_PERCENT.load(Ordering::Relaxed)) * rf_win::sysparams::text_scale()
 }
 
-
-/// The text size as a factor of the usual (0.75 to 1.25), for the measures given in px.
+/// The text size as a factor of the usual (0.75 to 1.25, times the 1 to 2.25 of Windows' own), for the measures given in px.
 pub fn text_scale() -> f32 {
     text_rem() / 16.0
 }

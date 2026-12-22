@@ -29,6 +29,7 @@ use super::policy::{self, Refusal};
 use super::rename_check::{self, Check, Problem};
 use super::view::{DesktopView, Msg, Near, Renaming};
 use super::{names, source};
+use crate::program_launch::{self, Arg, Folders, Refused, Rights};
 use crate::t;
 
 impl DesktopView {
@@ -559,17 +560,25 @@ impl DesktopView {
         cx.notify();
     }
 
+    /// The keyboard back to the icons after a rename, unless a dialog has it: one that opens ends the rename by taking the keyboard,
+    /// and its Enter and Delete would then act on the icons behind it.
+    fn take_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::prompt::current(window, cx).is_none() && crate::conflict_dialog::current(window, cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     pub(super) fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.renaming = None;
         self.rename_sub = None;
-        window.focus(&self.focus, cx);
+        self.take_keyboard(window, cx);
         cx.notify();
     }
 
     pub(super) fn commit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(r) = self.renaming.take() else { return };
         self.rename_sub = None;
-        window.focus(&self.focus, cx);
+        self.take_keyboard(window, cx);
         let typed = r.input.read(cx).value().to_string();
         let siblings: Vec<String> = self.items.iter().filter(|i| i.origin == Origin::User && i.id != r.id).map(|i| i.name.clone()).collect();
         let refs: Vec<&str> = siblings.iter().map(String::as_str).collect();
@@ -802,43 +811,36 @@ struct FolderRules {
 
 /// A program (or a shortcut to one) is started with the files as its arguments. A shortcut to a folder takes them like a folder, by
 /// the same rules (`rules`): never in the read-only preview, never into the Public Desktop, copied out of the Public Desktop. Never
-/// elevated: a program that asks for administrator rights is not started from here.
+/// elevated: a program that asks for administrator rights is not started from here. Started by `program_launch::start`, as a drop in
+/// the file list is: a file name that cmd or PowerShell would run as a command is refused there, and the notice says so.
 fn give_to_program(program: PathBuf, files: Vec<PathBuf>, rules: FolderRules, cx: &mut Context<DesktopView>) {
     enum Outcome {
         Started,
         IntoFolder(PathBuf),
+        Refused(Refused),
         Failed(String),
     }
     let files_for_folder = files.clone();
     let (tx, rx) = oneshot::channel::<Outcome>();
     let job = move || {
-        use std::os::windows::process::CommandExt;
         let is_link = program.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
         let (exe, extra, cwd) = if is_link {
             // reading a shortcut is shell work: on the shell thread, never on a worker
             let link = program.clone();
             match rf_win::sta::call(std::time::Duration::from_secs(5), move || rf_win::shortcut::resolve(&link).map_err(|e| format!("{e:#}"))) {
                 Some(Ok(info)) if info.target.is_dir() => return Outcome::IntoFolder(info.target),
-                Some(Ok(info)) if !info.target.as_os_str().is_empty() => (info.target, info.args, info.working_dir),
+                Some(Ok(info)) if !info.target.as_os_str().is_empty() => (info.target, info.args, Some(info.working_dir)),
                 Some(Ok(_)) => return Outcome::Failed("the shortcut does not point at a program".into()),
                 Some(Err(e)) => return Outcome::Failed(e),
                 None => return Outcome::Failed("the shell did not answer".into()),
             }
         } else {
-            let cwd = program.parent().map(PathBuf::from).unwrap_or_default();
-            (program, String::new(), cwd)
+            (program, String::new(), None)
         };
-        let mut cmd = std::process::Command::new(&exe);
-        if !extra.trim().is_empty() {
-            cmd.raw_arg(extra);
-        }
-        cmd.args(&files);
-        if cwd.is_dir() {
-            cmd.current_dir(cwd);
-        }
-        match cmd.spawn() {
-            Ok(_) => Outcome::Started,
-            Err(e) => Outcome::Failed(e.to_string()),
+        let files: Vec<Arg> = files.into_iter().map(|p| Arg::Path(p.into_os_string())).collect();
+        match program_launch::start(&exe, &extra, &files, &Folders { shortcut: cwd, ..Default::default() }, Rights::AsUser) {
+            Ok(()) => Outcome::Started,
+            Err(e) => e.downcast_ref::<Refused>().map_or_else(|| Outcome::Failed(format!("{e:#}")), |why| Outcome::Refused(*why)),
         }
     };
     if std::thread::Builder::new().name("rf-op-hand-to-program".into()).spawn(move || {
@@ -864,6 +866,17 @@ fn give_to_program(program: PathBuf, files: Vec<PathBuf>, rules: FolderRules, cx
                     let _ = this.update(cx, |v, cx| v.refuse(why, cx));
                 }
             }
+        }
+        Outcome::Refused(why) => {
+            let own = why.to_string();
+            let text = match why {
+                Refused::Cmd => t!("Dosyalar verilmedi: bir dosyanın adında veya yolunda Komut İstemi'nin komut sayabileceği bir karakter var (& ^ % !)."),
+                Refused::PowerShell => t!("Dosyalar verilmedi: bu kısayolda PowerShell dosya adlarını komut olarak çalıştırabilir. Kısayol -File ile bir betik çalıştırmalı."),
+                Refused::OtherShell => t!("Dosyalar verilmedi: bir dosyanın adında veya yolunda Windows Terminal, WSL veya Bash'in komut sayabileceği bir karakter var (; $ ` & |)."),
+                // (all but the last two of custom commands only)
+                Refused::FolderInText | Refused::ElevatedBatch | Refused::NetworkFolder | Refused::StartFolder | Refused::StartFolderInSh => &own,
+            };
+            let _ = this.update(cx, |v, cx| v.say(text, cx));
         }
         Outcome::Failed(why) => {
             log::warn!("desktop: could not hand the files to the program: {why}");

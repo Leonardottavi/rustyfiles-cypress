@@ -24,7 +24,8 @@
 //! the switch off, there is the home dock only.
 //!
 //! Each island is a window of its own (a GPUI pop-up with a transparent background) that is never activated, has no taskbar
-//! button and is always on top; `rf_win::dock` makes it so and places it. Each has HyperGlass behind it with its own corner radius
+//! button and is always on top; `rf_win::dock` makes it so and places it. (The one exception to "never activated" is the keyboard's walk
+//! through the dock after Win+T, `keys.rs`.) Each has HyperGlass behind it with its own corner radius
 //! (`backdrop.rs`), and paints its own translucent fill while the glass is not running (`host::island_box`).
 //!
 //! THE PROCESS. `--dock` is a process of its own, like `--bar-preview`: it never hands over to a running rustyfiles, never starts
@@ -71,6 +72,8 @@ mod icon_levels;
 mod icon_shadow;
 mod icons;
 mod jump_source;
+// Win+T: the keyboard walks the islands' items
+mod keys;
 // the input language shown at the caret when it was switched (a setting, off by default)
 mod lang_hint;
 mod left;
@@ -195,11 +198,10 @@ pub fn open_app_number(n: usize, cx: &mut App) {
     }
 }
 
-/// Moves the keyboard into the right island's tray strip (the arrows walk its icons, Enter and Shift+F10 click them, Escape leaves).
-/// False: there is no strip to walk (no tray source, no icons) or a full-screen program is in front. Nothing calls this by itself: a key
-/// is wired to it when the tray host is (`RUSTYFILES_TRAY_FAKE_FOCUS_MS` tries it with the made-up source).
-pub fn focus_tray_strip(cx: &mut App) -> bool {
-    tray_strip::focus_strip(cx)
+/// Win+T: the keyboard goes to the dock on the pointer's monitor, or on to its next item when it is there already (`keys.rs`). False:
+/// it could not (nothing to focus, a full-screen program, or a panel or menu of the dock that has the keyboard).
+pub fn focus_dock(cx: &mut App) -> bool {
+    keys::focus_dock(cx)
 }
 
 /// Alt+F4 on our own desktop without Explorer (issue 4166): the Start panel with its power menu showing. False: Start could not open.

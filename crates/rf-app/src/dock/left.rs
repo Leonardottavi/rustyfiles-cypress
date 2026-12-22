@@ -20,6 +20,7 @@ use rf_win::weather_location::LocatedWeather;
 
 use super::backdrop::IslandGlass;
 use super::host::{Kind, MonId};
+use super::keys::{self, Stop};
 use super::plan::{self, WeatherPicture};
 use super::start_button::{self, StartButton};
 use super::weather_text;
@@ -308,19 +309,20 @@ impl LeftIsland {
     /// Opens the dock's glass context menu anchored at the current cursor X position.
     fn open_glass_menu(&self, cx: &mut App) {
         let Some((x, _)) = rf_win::dock::panel::cursor() else { return };
-        super::island_menu::open(
-            super::island_menu::MenuRequest {
-                kind: Kind::Left,
-                spot: super::island_menu::Spot::Glass,
-                mon: self.mon,
-                offered: Vec::new(),
-                tray: false,
-                anchor_x: x as f32,
-                glass: self.glass.clone(),
-                ime: None,
-            },
-            cx,
-        );
+        glass_menu(self.mon, self.glass.clone(), x as f32, false, cx);
+    }
+
+    /// Whether the island shows the Start button (issue 907: "Start only on the main screen" leaves the button off the other screens'
+    /// docks, the vertical dock aside).
+    fn shows_logo(&self, cx: &App) -> bool {
+        super::host::vertical(cx) || self.mon.is_home() || plan::secondary_logo(plan::shown_search(self.search))
+    }
+
+    /// The island's items for the keyboard walk, in the order they are drawn.
+    pub(super) fn key_stops(&self, cx: &App) -> Vec<Stop> {
+        let launchers = super::host::middle_island_on(self.mon, cx).map(|m| m.read(cx).left_pins(24.0)).unwrap_or_default();
+        let controls = [(self.shows_logo(cx), Stop::Start), (plan::shown_search(self.search).is_some(), Stop::Search)];
+        controls.into_iter().filter_map(|(shown, stop)| shown.then_some(stop)).chain(launchers.into_iter().map(|(app, _)| Stop::Launcher(app.key))).collect()
     }
 
     /// A right click at `at` (the window's logical px): on the island's empty glass (or anywhere on the island with Shift held) it
@@ -361,9 +363,13 @@ impl LeftIsland {
         let k = super::host::side_size_on(self.mon, cx);
         let [ml, mt, ..] = super::host::insets_on(self.mon, Kind::Left, cx).margins;
         let point = ((f32::from(at.x) - ml) / k, (f32::from(at.y) - mt) / k);
-        let vertical = super::host::vertical(cx);
-        let point = if vertical { (point.1, point.0) } else { point };
-        let controls = if vertical {
+        let point = super::host::side_point(self.mon, point, cx);
+        super::empty::side_is_empty(self.wanted_length(cx), super::host::side_height_on(self.mon, cx), &self.controls(cx), point)
+    }
+
+    /// The boxes of the logo, the search and the launchers (dock units along and across the dock, from the glass's corner).
+    fn controls(&self, cx: &App) -> Vec<[f32; 4]> {
+        if super::host::vertical(cx) {
             let mut c = super::empty::left_controls_secondary(Search::Button);
             let start = self.wanted_length(cx) - plan::SIDE_PAD - pins_extra(self.pins_n) + PIN_START_GAP;
             c.extend((0..self.pins_n).map(|i| [start + i as f32 * (PIN + PIN_GAP), (rf_win::dock::layout::SIDE_HEIGHT - PIN) / 2.0, PIN, PIN]));
@@ -372,8 +378,15 @@ impl LeftIsland {
             let mut c = if self.mon.is_home() { super::empty::left_controls() } else { super::empty::left_controls_secondary(self.search) };
             c.extend(self.pin_boxes());
             c
-        };
-        super::empty::side_is_empty(self.wanted_length(cx), super::host::side_height_on(self.mon, cx), &controls, point)
+        }
+    }
+
+    /// The middle of control `ix` along the dock (device px on the screen): where a menu asked for with the keyboard stands.
+    fn key_anchor(&self, ix: usize, cx: &App) -> Option<f32> {
+        let b = self.controls(cx).get(ix).copied()?;
+        let glass = super::host::visible_glass_rect_on(self.mon, Kind::Left, cx)?;
+        let start = if super::host::vertical(cx) { glass.top } else { glass.left };
+        Some(start as f32 + (b[0] + b[2] / 2.0) * super::host::side_unit_on(self.mon, cx)?)
     }
 
     /// Tells the host the width the content needs now. Also while the Start panel is grown out of this island: the row stays as it is
@@ -538,6 +551,73 @@ pub(super) fn press_start(mon: MonId, cx: &mut App) {
     }
 }
 
+/// What a click on the search does: our Start panel with its field, or HyperSearch when the setting says so (issue 41).
+fn press_search(mon: MonId, cx: &mut App) {
+    if own_start(cx) && !cx.global::<crate::settings::Settings>().dock_search_hypersearch {
+        super::panel::toggle_start_on(mon, cx);
+    } else {
+        super::actions::open_quick_search();
+    }
+}
+
+/// The dock's own menu over the island (`by_key`: `anchor_x` is the item the keyboard was on, not the pointer).
+fn glass_menu(mon: MonId, glass: Rc<RefCell<IslandGlass>>, anchor_x: f32, by_key: bool, cx: &mut App) {
+    super::island_menu::open(
+        super::island_menu::MenuRequest {
+            kind: Kind::Left,
+            spot: super::island_menu::Spot::Glass,
+            mon,
+            offered: Vec::new(),
+            tray: false,
+            anchor_x,
+            by_key,
+            glass,
+            ime: None,
+        },
+        cx,
+    );
+}
+
+/// A launcher's menu. It is placed from the active dock's numbers: this dock is made the active one first, as the middle island does, or a
+/// launcher on one monitor opened its menu on the other.
+fn launcher_menu(mon: MonId, req: super::app_menu::MenuRequest, cx: &mut App) {
+    if !super::host::claim_active(mon, cx) {
+        super::panel::close(rf_win::dock::panel::CloseCause::ClickOutside, cx);
+        super::host::force_active(mon, cx);
+    }
+    super::app_menu::open(req, cx);
+}
+
+/// Enter (`menu`: the Menu key) on an item of the island, once the user's window has the keyboard back (`keys.rs`).
+pub(super) fn key_press(mon: MonId, on: &Stop, menu: bool, cx: &mut App) {
+    let Some(island) = super::host::left_island_on(mon, cx) else { return };
+    let island = island.read(cx);
+    let glass = island.glass.clone();
+    match on {
+        Stop::Start if menu => super::sys_menu::open(mon, glass, cx),
+        Stop::Start => press_start(mon, cx),
+        Stop::Search if menu => {
+            if let Some(x) = island.key_anchor(1, cx) {
+                glass_menu(mon, glass, x, true, cx);
+            }
+        }
+        Stop::Search => press_search(mon, cx),
+        Stop::Launcher(key) => {
+            let Some(middle) = super::host::middle_island_on(mon, cx) else { return };
+            let pins = middle.read(cx).left_pins(24.0 * super::host::side_unit_on(mon, cx).unwrap_or(1.0));
+            let first = island.controls(cx).len().saturating_sub(pins.len());
+            let Some((i, (app, icon))) = pins.into_iter().enumerate().find(|(_, (app, _))| app.key == *key) else { return };
+            if !menu {
+                // (no window counts as the one in front: Enter brings the app forward and never puts it away)
+                super::actions::click_app_reporting(&app, 0, |_| {});
+            } else if let Some(anchor_x) = island.key_anchor(first + i, cx) {
+                launcher_menu(mon, super::app_menu::MenuRequest { app, icon, anchor_x, glass }, cx);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Whether the logo and the search field open our own Start panel (the setting "rustyfiles Başlat menüsünü kullan"; on by default).
 fn own_start(cx: &App) -> bool {
     cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dock_own_start)
@@ -634,7 +714,10 @@ impl Render for LeftIsland {
         let me = cx.entity();
         let mon = self.mon;
         let logo_glass = self.glass.clone();
-        let vertical = super::host::vertical(cx);
+        // the item the keyboard is on, if it is in this island (`keys.rs`)
+        let on = keys::here(mon, cx);
+        let edge = super::host::dock_edge(cx);
+        let vertical = edge.is_vertical();
         let start_icon_path = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_start_icon.clone()).unwrap_or_default();
         let icon_px = ((plan::LOGO * k * scale_factor * start_button::OVERSHOOT).ceil() as u32).clamp(24, 256);
         self.sync_custom_icon(&start_icon_path, icon_px, cx);
@@ -690,12 +773,12 @@ impl Render for LeftIsland {
                     press_start(mon, cx);
                 }
             });
+        let logo = keys::item(logo, t!("Başlat"), on == Some(Stop::Start), px(8. * k), cx);
 
         // on a narrow secondary monitor the field is a button: the search picture alone; the setting can make it a button anywhere, or
         // hide it (`plan::shown_search`)
         let shown = plan::shown_search(self.search);
-        // (issue 907: "Start only on the main screen" leaves the button off the other screens' docks, the vertical dock aside)
-        let show_logo = vertical || self.mon.is_home() || plan::secondary_logo(shown);
+        let show_logo = self.shows_logo(cx);
         let button = vertical || shown == Some(Search::Button);
         let search = shown.is_some().then(|| h_flex()
             .id("dock-search")
@@ -736,14 +819,8 @@ impl Render for LeftIsland {
             })
             .when(!field_hidden, |d| {
                 d.on_click(move |ev, _, cx| {
-                    if !is_left_click(ev) {
-                        return;
-                    }
-                    // (HyperSearch when the setting says so: issue 41)
-                    if own_start(cx) && !cx.global::<crate::settings::Settings>().dock_search_hypersearch {
-                        super::panel::toggle_start_on(mon, cx);
-                    } else {
-                        super::actions::open_quick_search();
+                    if is_left_click(ev) {
+                        press_search(mon, cx);
                     }
                 })
                 // The search pill is a button (not a text input while Start is closed), so right-clicking it offers an easy
@@ -753,6 +830,7 @@ impl Render for LeftIsland {
                     me.open_glass_menu(cx);
                 }))
             }));
+        let search = search.map(|d| keys::item(d, t!("Ara"), on == Some(Stop::Search), px(plan::SEARCH_BUTTON / 2.0 * k), cx));
 
         // the picture at the left of the temperature and, when the display has room, the condition in words under it
         let words = if vertical { None } else { self.condition_text() };
@@ -813,7 +891,8 @@ impl Render for LeftIsland {
                         Some(im) => gpui_kit::img(im).size(px(24. * k)).into_any_element(),
                         None => text_14(div(), k).child(plan::initial(&app.name)).into_any_element(),
                     };
-                    row = row.child(
+                    let marked = matches!(&on, Some(Stop::Launcher(key)) if *key == app.key);
+                    row = row.child(keys::item(
                         div()
                             .id(("dock-left-pin", i))
                             .size(px(PIN * k))
@@ -831,7 +910,7 @@ impl Render for LeftIsland {
                                     div()
                                         .absolute()
                                         .when(!vertical, |d| d.bottom(px(1. * k)).left(px((PIN - dw) / 2. * k)).w(px(dw * k)).h(px(dh * k)))
-                                        .when(vertical, |d| d.right(px(1. * k)).top(px((PIN - dw) / 2. * k)).w(px(dh * k)).h(px(dw * k)))
+                                        .when(vertical, |d| super::host::outer(d, edge, px(1. * k)).top(px((PIN - dw) / 2. * k)).w(px(dh * k)).h(px(dw * k)))
                                         .rounded_full()
                                         .bg(dot),
                                 )
@@ -849,16 +928,14 @@ impl Render for LeftIsland {
                                     return;
                                 }
                                 cx.stop_propagation();
-                                // (the menu is placed from the active dock's numbers: this dock is made the active one first, as the
-                                // middle island does, or a launcher on one monitor opened its menu on the other)
-                                if !super::host::claim_active(mon, cx) {
-                                    super::panel::close(rf_win::dock::panel::CloseCause::ClickOutside, cx);
-                                    super::host::force_active(mon, cx);
-                                }
                                 let anchor_x = if super::host::vertical(cx) { (f32::from(window.bounds().origin.y) + f32::from(ev.position.y)) * window.scale_factor() } else { (f32::from(window.bounds().origin.x) + f32::from(ev.position.x)) * window.scale_factor() };
-                                super::app_menu::open(super::app_menu::MenuRequest { app: for_menu.clone(), icon: menu_pic.clone(), anchor_x, glass: glass.clone() }, cx);
+                                launcher_menu(mon, super::app_menu::MenuRequest { app: for_menu.clone(), icon: menu_pic.clone(), anchor_x, glass: glass.clone() }, cx);
                             }),
-                    );
+                        app.name,
+                        marked,
+                        px(8. * k),
+                        cx,
+                    ));
                 }
                 row
             });
@@ -868,7 +945,7 @@ impl Render for LeftIsland {
             .then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
         // where an icon in the hand can go (`drop_hint.rs`: nothing at rest). The box is exactly the glass.
         let hint = super::drop_hint::overlay(super::drop_hint::left(cx), pal, None, px(rf_win::dock::layout::radius() * k), true);
-        super::host::island_box(pal, fallback, k)
+        keys::root(super::host::island_box(pal, fallback, k), mon, cx)
             .children(snow)
             .children(hint)
             // a right click on the glass between and around the controls (or Shift+Right-click anywhere on the island): dock menu

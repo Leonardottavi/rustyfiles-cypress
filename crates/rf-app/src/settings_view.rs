@@ -83,7 +83,7 @@ fn page_title(page: Page, name: &str) -> String {
 
 /// The quiet pill next to an experimental page's name in the page list (the same for every such page).
 pub(crate) fn experimental_pill(p: &Palette) -> Div {
-    div().flex_shrink_0().whitespace_nowrap().px(px(6.)).py(px(1.)).rounded_full().border_1().border_color(p.border).text_size(px(10.)).text_color(p.text_secondary).child(t!("Deneysel"))
+    div().flex_shrink_0().whitespace_nowrap().px(px(6.)).py(px(1.)).rounded_full().border_1().border_color(p.border).text_size(theme::micro()).text_color(p.text_secondary).child(t!("Deneysel"))
 }
 
 /// Which page is shown and which expanders are open (kept while the app runs).
@@ -718,35 +718,96 @@ pub fn go_up(cx: &mut App) -> bool {
 // ---------------------------------------------------------------- controls
 
 /// A Windows 11 switch with its state word ("Açık"/"Kapalı") on the left. Over glass the track and the thumb are the liquid ones
-/// (`liquid::switch_track`); the word and the click are the same.
+/// (`liquid::switch_track`); the word and the click are the same. A screen reader names it by its row ([`named`]).
 pub(crate) fn switch(id: impl Into<ElementId>, p: &Palette, on: bool, toggle: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
-    let id: ElementId = id.into();
-    let track: AnyElement = if p.liquid {
-        crate::liquid::switch_track(id, p, on, false, toggle)
-    } else {
-        let knob = if on { p.accent_text } else { p.text_secondary };
+    ViewElement::new(Switch { id: id.into(), p: *p, on, toggle }).into_any_element()
+}
+
+/// See [`switch`]: built when its row is laid out, which is when the row's name is known.
+struct Switch<F> {
+    id: ElementId,
+    p: Palette,
+    on: bool,
+    toggle: F,
+}
+
+impl<F: Fn(&mut Window, &mut App) + 'static> RenderOnce for Switch<F> {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self { id, p, on, toggle } = self;
+        let name = ROW_NAME.with(|n| n.borrow().clone());
+        let track: AnyElement = if p.liquid {
+            crate::liquid::switch_track(id, &p, on, false, toggle).when_some(name, |d, name| d.aria_label(name)).into_any_element()
+        } else {
+            let knob = if on { p.accent_text } else { p.text_secondary };
+            h_flex()
+                .id(id)
+                .role(Role::Switch)
+                .when_some(name, |d, name| d.aria_label(name))
+                .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                .w(px(40.))
+                .h(px(20.))
+                .px(px(3.))
+                .items_center()
+                .rounded_full()
+                .border_1()
+                // Tab reaches the switch, Enter / Space flips it
+                .tab_index(0)
+                .when(on, |d| d.bg(p.accent).border_color(p.accent).justify_end())
+                .when(!on, |d| d.border_color(p.text_secondary).hover(|s| s.bg(p.hover)))
+                .focus_visible(p.focus_ring())
+                .child(div().size(px(12.)).rounded_full().bg(knob))
+                .on_click(move |_, window, cx| toggle(window, cx))
+                .into_any_element()
+        };
         h_flex()
-            .id(id)
-            .w(px(40.))
-            .h(px(20.))
-            .px(px(3.))
+            .gap_3()
             .items_center()
-            .rounded_full()
-            .border_1()
-            // Tab reaches the switch, Enter / Space flips it
-            .tab_index(0)
-            .when(on, |d| d.bg(p.accent).border_color(p.accent).justify_end())
-            .when(!on, |d| d.border_color(p.text_secondary).hover(|s| s.bg(p.hover)))
-            .child(div().size(px(12.)).rounded_full().bg(knob))
-            .on_click(move |_, window, cx| toggle(window, cx))
-            .into_any_element()
-    };
-    h_flex()
-        .gap_3()
-        .items_center()
-        .child(div().text_sm().text_color(p.text_secondary).child(if on { t!("Açık") } else { t!("Kapalı") }))
-        .child(track)
-        .into_any_element()
+            .child(div().text_sm().text_color(p.text_secondary).child(if on { t!("Açık") } else { t!("Kapalı") }))
+            .child(track)
+    }
+}
+
+thread_local! {
+    /// The name of the setting's row whose control is being laid out ([`named`]).
+    static ROW_NAME: std::cell::RefCell<Option<SharedString>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A row's control, laid out with the row's name at hand: the control is made before its row, and a [`switch`] shows no name of its own.
+fn named(name: impl Into<SharedString>, control: AnyElement) -> Named {
+    Named { name: name.into(), control }
+}
+
+struct Named {
+    name: SharedString,
+    control: AnyElement,
+}
+
+impl Element for Named {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        let outer = ROW_NAME.with(|n| n.replace(Some(self.name.clone())));
+        let layout = self.control.request_layout(window, cx);
+        ROW_NAME.with(|n| n.replace(outer));
+        (layout, ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
+        self.control.prepaint(window, cx);
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+        self.control.paint(window, cx);
+    }
 }
 
 /// Switch bound to a boolean setting.
@@ -875,8 +936,11 @@ fn icon_variant_dropdown(p: &Palette) -> Option<AnyElement> {
 }
 
 pub(crate) fn button(id: impl Into<ElementId>, p: &Palette, label: impl Into<SharedString>, run: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+    let label: SharedString = label.into();
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
         .h(px(32.))
         .px_4()
         .flex()
@@ -890,8 +954,9 @@ pub(crate) fn button(id: impl Into<ElementId>, p: &Palette, label: impl Into<Sha
         // Tab reaches the button, Enter / Space presses it
         .tab_index(0)
         .hover(|s| s.bg(p.pressed))
-        .active(|s| s.opacity(0.8))
-        .child(label.into())
+        .active(|s| s.bg(p.quiet_pressed()))
+        .focus_visible(p.focus_ring())
+        .child(label)
         .on_click(move |_, window, cx| run(window, cx))
         .into_any_element()
 }
@@ -901,25 +966,30 @@ fn icon_button(id: impl Into<ElementId>, p: &Palette, icon: L, tip: impl Into<Sh
     let dark = p.dark;
     let base = div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(tip.clone())
         .size(px(32.))
+        .border_1()
+        .border_color(transparent_black())
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .tab_index(0)
-        .active(|s| s.opacity(0.8));
+        .tab_index(0);
     let styled = if p.liquid {
         base.rounded_full()
             .bg(crate::liquid::dropdown_fill(dark, false))
             .hover(move |s| s.bg(crate::liquid::dropdown_fill(dark, true)))
+            .active(move |s| s.bg(crate::liquid::pressed_fill(dark)))
     } else {
         base.rounded(theme::RADIUS_SM)
             .bg(p.hover)
-            .border_1()
             .border_color(p.border)
             .hover(|s| s.bg(p.pressed))
+            .active(|s| s.bg(p.quiet_pressed()))
     };
     styled
+        .focus_visible(p.focus_ring())
         .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
         .child(Icon::new(icon).size(px(16.)).text_color(p.text_secondary))
         .on_click(move |_, window, cx| run(window, cx))
@@ -937,9 +1007,9 @@ fn icon_button(id: impl Into<ElementId>, p: &Palette, icon: L, tip: impl Into<Sh
 pub(crate) const WORDS_MIN: f32 = 120.0;
 
 /// A setting's control, placed after its words: it keeps its own width, stays at the right end, and wraps to a line of its own when
-/// the row is too narrow for both (the row is a wrapping one). It is never wider than the row.
-pub(crate) fn beside(control: AnyElement) -> Div {
-    h_flex().flex_shrink_0().max_w_full().ml_auto().child(control)
+/// the row is too narrow for both (the row is a wrapping one). It is never wider than the row. `title` is the setting's ([`named`]).
+fn beside(title: &str, control: AnyElement) -> Div {
+    h_flex().flex_shrink_0().max_w_full().ml_auto().child(named(title.to_string(), control))
 }
 
 pub(crate) fn card_body(p: &Palette, icon: L, title: SharedString, desc: Option<SharedString>, control: Option<AnyElement>) -> Div {
@@ -983,7 +1053,7 @@ pub(crate) fn card_body_marked(p: &Palette, icon: L, title: SharedString, experi
                         .children(desc.map(|d| desc_view(p, &title, d))),
                 ),
         )
-        .children(control.map(beside));
+        .children(control.map(|c| beside(&marked, c)));
     found_mark(&marked, p, row)
 }
 
@@ -1166,7 +1236,7 @@ pub(crate) fn sub(p: &Palette, title: &str, desc: Option<&str>, control: AnyElem
                 .child(div().min_w_0().whitespace_normal().text_sm().child(title.to_string()))
                 .children(desc.map(|d| desc_view(p, title, d.to_string().into()))),
         )
-        .child(beside(control));
+        .child(beside(title, control));
     found_mark(title, p, row).into_any_element()
 }
 
@@ -1191,7 +1261,7 @@ fn sub_icon(p: &Palette, icon: L, title: &str, desc: Option<&str>, control: AnyE
                 .child(div().min_w_0().whitespace_normal().text_sm().child(title.to_string()))
                 .children(desc.map(|d| desc_view(p, title, d.to_string().into()))),
         )
-        .child(beside(control));
+        .child(beside(title, control));
     found_mark(title, p, row).into_any_element()
 }
 
@@ -1790,7 +1860,7 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
         .id("usb-keys")
         .px_3()
         .py_1()
-        .rounded(px(4.))
+        .rounded(theme::RADIUS_XS)
         .border_1()
         .border_color(if usb_warn { p.danger } else { p.border })
         .text_sm()
@@ -1808,7 +1878,7 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
         .id("qs-keys")
         .px_3()
         .py_1()
-        .rounded(px(4.))
+        .rounded(theme::RADIUS_XS)
         .border_1()
         .border_color(if warn { p.danger } else { p.border })
         .text_sm()
@@ -3417,7 +3487,7 @@ pub(crate) fn slider_frozen(p: &Palette, value: u8, max: u8) -> AnyElement {
         .w(px(SLIDER_W))
         .h(px(24.))
         .flex_shrink_0()
-        .opacity(0.42)
+        .opacity(theme::DISABLED)
         .child(
             div()
                 .absolute()
@@ -3991,7 +4061,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let tint = s.tint;
     let pp = *p;
     let swatch_now: AnyElement = match tint {
-        Some(c) => div().size(px(20.)).rounded(px(4.)).bg(rgb(c)).border_1().border_color(p.border).into_any_element(),
+        Some(c) => div().size(px(20.)).rounded(theme::RADIUS_XS).bg(rgb(c)).border_1().border_color(p.border).into_any_element(),
         None => div().text_sm().text_color(p.text_secondary).child(t!("Varsayılan")).into_any_element(),
     };
     v.push((ag(AppearanceGroup::Theme), expander(
@@ -5425,8 +5495,8 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     .gap_2()
                     .items_center()
                     .rounded(theme::RADIUS_SM)
-                    .bg(hsla_alpha(0xFCE100, 0.12))
-                    .child(Icon::new(L::CircleAlert).size(px(14.)).text_color(rgb(0xFCE100)))
+                    .bg(pp.warning.opacity(0.12))
+                    .child(Icon::new(L::CircleAlert).size(px(14.)).text_color(pp.warning))
                     // (wrapped: a longer language ran out of the box, issue 283)
                     .child(div().flex_1().min_w_0().whitespace_normal().text_xs().text_color(pp.text).child(t!("Büyük klasörlerde disk ve işlemci yükü artabilir; hesap arka planda yapılır, arayüz donmaz.")))
                     .into_any_element(),
@@ -5569,7 +5639,7 @@ fn shortcut_grid(p: &Palette, entries: Vec<(&'static str, &'static str, String)>
                             div()
                                 .px_2()
                                 .py_0p5()
-                                .rounded(px(4.))
+                                .rounded(theme::RADIUS_XS)
                                 .border_1()
                                 .border_color(p.border)
                                 .text_xs()
@@ -6137,8 +6207,11 @@ fn wt_profile_menu(chosen: Option<&WtChoice>, cx: &mut App) -> Vec<Item> {
 fn menu_button(id: &'static str, p: &Palette, label: impl Into<SharedString>, items: impl Fn(&mut App) -> Vec<Item> + 'static) -> AnyElement {
     let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
     let seen = bounds.clone();
+    let label: SharedString = label.into();
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
         .relative()
         .h(px(32.))
         .pl_4()
@@ -6155,8 +6228,9 @@ fn menu_button(id: &'static str, p: &Palette, label: impl Into<SharedString>, it
         // Tab reaches the button, Enter / Space opens the menu
         .tab_index(0)
         .hover(|s| s.bg(p.pressed))
-        .active(|s| s.opacity(0.8))
-        .child(label.into())
+        .active(|s| s.bg(p.quiet_pressed()))
+        .focus_visible(p.focus_ring())
+        .child(label)
         .child(Icon::new(L::ChevronDown).size(px(14.)).text_color(p.text_secondary))
         .child(canvas(move |b, _, _| seen.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
         .on_click(move |_, window, cx| {
@@ -7483,7 +7557,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
                     }
                     return;
                 }
-                let mut what: Vec<String> = programs.iter().map(|k| program_key_name(k).to_string()).collect();
+                let mut what: Vec<String> = programs.iter().map(|k| import_line(k, &imported).to_string()).collect();
                 // (Ferry's three switches are one line)
                 what.dedup();
                 if dialogs_on {
@@ -7537,6 +7611,15 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
         });
     })
     .detach();
+}
+
+/// A line of the import question: the key's name, and for custom commands that some of the file's run as administrator.
+fn import_line(key: &str, imported: &toml::Table) -> &'static str {
+    let elevated = |command: &toml::Value| command.get("elevated").and_then(toml::Value::as_bool) == Some(true);
+    if key == "toolbar_commands" && imported.get(key).and_then(toml::Value::as_array).is_some_and(|commands| commands.iter().any(elevated)) {
+        return crate::i18n::tx("Özel komutlar (bazıları yönetici olarak çalışır)", "Custom commands (some run as administrator)");
+    }
+    program_key_name(key)
 }
 
 /// What the import question calls a key of [`crate::settings_transfer::PROGRAM_KEYS`].
@@ -7611,7 +7694,7 @@ fn index_drives_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
                 .items_center()
                 .child(Icon::new(if d.kind == rf_win::drives::DriveKind::Network { L::Network } else { L::HardDrive }).size(px(14.)).text_color(p.text_secondary))
                 .child(div().flex_1().min_w_0().text_sm().text_ellipsis().overflow_hidden().whitespace_nowrap().child(crate::places::drive_name(&d)))
-                .child(switch(
+                .child(named(crate::places::drive_name(&d), switch(
                     ElementId::Name(SharedString::from(format!("idx-drive-{letter}"))),
                     p,
                     on,
@@ -7628,7 +7711,7 @@ fn index_drives_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
                             s.index_drives = list;
                         });
                     },
-                )),
+                ))),
         );
     }
     // the cloud sync folders (OneDrive, Proton Drive, …): their directories are reparse points
@@ -7657,6 +7740,7 @@ fn index_drives_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
             let path = r.path.to_string_lossy().trim_end_matches('\\').to_string();
             let on = s.index_clouds.iter().any(|c| c.eq_ignore_ascii_case(&path));
             let picked = path.clone();
+            let name = if r.name.is_empty() { path.clone() } else { r.name };
             rows = rows.child(
                 h_flex()
                     .min_h(px(40.))
@@ -7665,8 +7749,8 @@ fn index_drives_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
                     .gap_3()
                     .items_center()
                     .child(Icon::new(L::Cloud).size(px(14.)).text_color(p.text_secondary))
-                    .child(div().flex_1().min_w_0().text_sm().text_ellipsis().overflow_hidden().whitespace_nowrap().child(if r.name.is_empty() { path.clone() } else { r.name }))
-                    .child(switch(
+                    .child(div().flex_1().min_w_0().text_sm().text_ellipsis().overflow_hidden().whitespace_nowrap().child(name.clone()))
+                    .child(named(name, switch(
                         ElementId::Name(SharedString::from(format!("idx-cloud-{path}"))),
                         p,
                         on,
@@ -7680,7 +7764,7 @@ fn index_drives_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
                                 }
                             });
                         },
-                    )),
+                    ))),
             );
         }
     }
@@ -7794,6 +7878,18 @@ fn index_exclusions(p: &Palette, s: &Settings) -> AnyElement {
         )
         .when(!s.index_excluded.is_empty(), |d| d.child(div().h(px(1.)).bg(p.divider)).child(list))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod import_question_tests {
+    /// An imported command can carry "Run as administrator" without the user having ticked it.
+    #[test]
+    fn it_says_when_the_files_commands_run_as_administrator() {
+        let line = |text: &str| super::import_line("toolbar_commands", &toml::from_str(text).unwrap());
+        let plain = line("[[toolbar_commands]]\nprogram = 'a.exe'\n");
+        assert_eq!(plain, super::program_key_name("toolbar_commands"));
+        assert_ne!(line("[[toolbar_commands]]\nprogram = 'a.exe'\n[[toolbar_commands]]\nprogram = 'b.exe'\nelevated = true\n"), plain);
+    }
 }
 
 #[cfg(test)]

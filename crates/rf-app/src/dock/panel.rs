@@ -55,7 +55,7 @@ pub use more::{CALENDAR, NOTIFICATIONS, init_extra, toggle_calendar_on, toggle_n
 // The overflow panel of the tray strip (its slot and hooks are in `tray_panel.rs`, a child module for the same reason).
 #[path = "tray_panel.rs"]
 mod tray_panel;
-pub use tray_panel::{OVERFLOW, overflow_rect, toggle_overflow, toggle_overflow_from_keyboard};
+pub use tray_panel::{OVERFLOW, overflow_rect, toggle_overflow};
 // The safe-removal panel (its slot and hooks are in `eject_panel.rs`, a child module for the same reason).
 #[path = "eject_panel.rs"]
 mod eject_panel;
@@ -131,7 +131,7 @@ struct PanelHost {
     close_seqs: grow_panels::CloseSeqs,
     /// The window that had the foreground when the panel opened.
     previous: isize,
-    /// A window the opener hands over as the one to go back to, and when (see `tray_panel::toggle_overflow_from_keyboard`).
+    /// A window the opener hands over as the one to go back to, and when (a panel that another one gives way to: `close`).
     previous_hint: Option<(isize, Instant)>,
     opened_at: Instant,
     been_front: bool,
@@ -655,7 +655,7 @@ fn open_panel(id: PanelId, cx: &mut App) {
         let p = cx.global_mut::<PanelHost>();
         p.serial += 1;
         // (a panel that is still easing out has no `open`, and the window in front is the panel itself then: nothing to remember. An island
-        // in front is the tray strip's keyboard walk: not a window to go back to either; the strip says which one it took the keyboard from.)
+        // is not a window to go back to either; the keyboard walk in the dock gives the keyboard back before it opens anything.)
         let hint = p.previous_hint.take().map(|(w, at)| (w, at.elapsed().as_millis() as u64));
         if p.open.is_none() {
             let whose = if p.slots.iter().any(|s| s.hwnd == front) {

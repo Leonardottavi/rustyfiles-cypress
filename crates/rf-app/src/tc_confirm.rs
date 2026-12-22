@@ -159,21 +159,25 @@ fn start_transfer(kind: Transfer, paths: Vec<PathBuf>, dest: PathBuf, cx: &mut A
     .detach();
 }
 
-/// F8 / Delete: lists `paths` and says where they go (the Recycle Bin, or gone for good); OK runs `run`.
-pub(crate) fn show_delete(paths: &[PathBuf], permanent: bool, run: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) {
-    show_delete_named(item_names(paths), permanent, run, window, cx)
+/// F8 / Delete: lists the items and says where they go (`recycled` to the Recycle Bin, `forever` gone for good); OK runs `run`.
+pub(crate) fn show_delete(recycled: &[PathBuf], forever: &[PathBuf], run: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) {
+    show_delete_named(item_names(recycled), item_names(forever), run, window, cx)
 }
 
 /// [`show_delete`] for items that are told by their names (a phone's items: their paths are shell ids, not names).
-pub(crate) fn show_delete_named(names: Vec<String>, permanent: bool, run: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) {
-    let n = crate::i18n::items(names.len());
-    let message = if permanent {
-        t!("{items} geri alınamayacak şekilde silinsin mi?").replace("{items}", &n)
-    } else {
-        t!("{items} geri dönüşüm kutusuna taşınsın mı?").replace("{items}", &n)
-    };
-    let form = body(names, None, Rc::default());
-    let ok = Button::new(t!("Sil"), if permanent { Kind::Danger } else { Kind::Primary }, move |_, _, cx| {
+pub(crate) fn show_delete_named(recycled: Vec<String>, forever: Vec<String>, run: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) {
+    // (a selection of both kinds is told in two sentences)
+    let mut asked = Vec::new();
+    if !recycled.is_empty() {
+        asked.push(t!("{items} geri dönüşüm kutusuna taşınsın mı?").replace("{items}", &crate::i18n::items(recycled.len())));
+    }
+    if !forever.is_empty() {
+        asked.push(t!("{items} geri alınamayacak şekilde silinsin mi?").replace("{items}", &crate::i18n::items(forever.len())));
+    }
+    let message = asked.join(" ");
+    let kind = if forever.is_empty() { Kind::Primary } else { Kind::Danger };
+    let form = body(recycled.into_iter().chain(forever).collect(), None, Rc::default());
+    let ok = Button::new(t!("Sil"), kind, move |_, _, cx| {
         run(cx);
         Ok(())
     });

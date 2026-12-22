@@ -86,10 +86,39 @@ pub fn op_failure_text(err: &anyhow::Error) -> String {
         let name = n.folder.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| n.folder.display().to_string());
         return crate::t!("{name} kendi içine ya da kendi alt klasörüne kopyalanamaz ya da taşınamaz. Hiçbir şey değiştirilmedi.").replace("{name}", &name);
     }
+    if let Some(r) = err.downcast_ref::<rf_win::wide::ReadsAsAnother>() {
+        return crate::t!("{path}: yolundaki bir ad nokta ya da boşlukla bitiyor. Windows bu sonu atıp başka bir öğeyi alırdı, bu yüzden bu öğeye dokunulmadı.").replace("{path}", &r.path.display().to_string());
+    }
+    if let Some(l) = err.downcast_ref::<rf_win::fileops::NotRecycled>() {
+        return not_recycled_text(l);
+    }
     if let Some(s) = err.downcast_ref::<EngineStalled>() {
         return crate::t!("Windows'un dosya motoru {n} saniyede başlamadı; Explorer kapanmış ya da takılmış olabilir. İşlem yine de bitebilir: Windows'un kendi penceresine bakın.").replace("{n}", &s.waited.as_secs().to_string());
     }
     format!("{err:#}")
+}
+
+/// One sentence for each reason the Recycle Bin did not take something, with how many items it kept back.
+fn not_recycled_text(l: &rf_win::fileops::NotRecycled) -> String {
+    use rf_win::fileops::NotBinned;
+    let mut reasons: Vec<(NotBinned, usize)> = Vec::new();
+    for (_, why) in &l.left {
+        match reasons.iter_mut().find(|(w, _)| w == why) {
+            Some((_, n)) => *n += 1,
+            None => reasons.push((*why, 1)),
+        }
+    }
+    let sentence = |(why, n): (NotBinned, usize)| {
+        let text = match why {
+            NotBinned::TooLong => crate::t!("{n} öğe silinmedi: yolu 260 karakterden uzun olduğu için Geri Dönüşüm Kutusu'na taşınamıyor. Kalıcı silme kullanılabilir.").to_string(),
+            NotBinned::NoRoom => crate::t!("{n} öğe silinmedi: Geri Dönüşüm Kutusu'nda yeterli yer yok. Kalıcı silme kullanılabilir.").to_string(),
+            NotBinned::Online => crate::t!("{n} öğe silinmedi: içeriği yalnızca bulutta ve yolu Geri Dönüşüm Kutusu için çok uzun. Kalıcı silme kullanılabilir.").to_string(),
+            NotBinned::ReadsAsAnother => crate::t!("{n} öğe silinmedi: yolundaki ya da içindeki bir ad nokta ya da boşlukla bitiyor. Windows bu sonu atıp başka bir öğeyi alabildiği için Geri Dönüşüm Kutusu'na taşınamıyor. Kalıcı silme kullanılabilir.").to_string(),
+            NotBinned::Os(code) => crate::t!("{n} öğe silinmedi: {why}").replace("{why}", &std::io::Error::from_raw_os_error(code).to_string()),
+        };
+        text.replace("{n}", &n.to_string())
+    };
+    reasons.into_iter().map(sentence).collect::<Vec<_>>().join(" ")
 }
 
 /// The card's sentence after "Skip" in the "in use" window: what was left, and that the rest was done.
@@ -119,6 +148,18 @@ fn held_skipped_text(s: &rf_win::fileops::HeldSkipped) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The card said "longer than 260 characters" for a file in use, a full bin and a cloud file too.
+    #[test]
+    fn each_reason_the_bin_did_not_take_something_is_said_with_its_count() {
+        use rf_win::fileops::{NotBinned, NotRecycled};
+        let left = [NotBinned::Os(5), NotBinned::NoRoom, NotBinned::Os(5)].map(|why| (std::path::PathBuf::from("a"), why)).to_vec();
+        let said = op_failure_text(&NotRecycled { left }.into());
+        let (denied, room) = said.split_once("(os error 5) 1").expect(&said);
+        assert!(denied.starts_with('2') && !room.contains("(os error") && !said.contains("260"), "{said}");
+        let dot = op_failure_text(&NotRecycled { left: vec![("a.".into(), NotBinned::ReadsAsAnother)] }.into());
+        assert!(dot.starts_with('1') && dot.contains("nokta ya da boşluk") && !dot.contains("260"), "{dot}");
+    }
 
     /// After Skip in the "in use" window the card says what was left and that the rest was done, never "Cancelled" (a Discord report).
     #[test]

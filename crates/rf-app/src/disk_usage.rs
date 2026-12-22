@@ -560,7 +560,7 @@ impl Render for DiskUsageView {
                 h_flex()
                     .id(("du-row", i))
                     .relative()
-                    .h(theme::ROW_H)
+                    .h(theme::row_h())
                     .px_2()
                     .gap_2()
                     .items_center()

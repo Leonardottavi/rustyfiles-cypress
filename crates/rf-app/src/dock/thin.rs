@@ -602,7 +602,10 @@ fn sync_poller(cx: &mut App) {
 
 /// One look at the cursor and at what is open. Gives the time to the next look (ms); `None`: nothing more to look at.
 fn poll(cx: &mut App) -> Option<u64> {
-    let pointer = zoomwatch::pointer().map(|(x,y,down)| if host::vertical(cx) { (y,x,down) } else { (x,y,down) });
+    let pointer = zoomwatch::pointer().map(|(x, y, down)| {
+        let (along, outward) = rf_win::dock::layout::edge_point((x, y), host::dock_edge(cx));
+        (along, outward, down)
+    });
     let open = open_anything(cx);
     let active = host::active(cx);
     let h = me(cx)?;

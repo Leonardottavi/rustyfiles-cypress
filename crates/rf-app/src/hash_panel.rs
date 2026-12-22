@@ -25,7 +25,6 @@ use rf_win::hash::{Cancelled, Hashes};
 use crate::theme::{self, Palette};
 
 const ALGOS: [&str; 6] = ["MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512", "CRC32"];
-const GREEN: u32 = 0x30D158;
 
 #[derive(Clone, PartialEq)]
 enum Phase {
@@ -222,7 +221,6 @@ impl Render for HashPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_inputs(window, cx);
         let p = Palette::for_window(window);
-        let green: Hsla = rgb(GREEN).into();
         let name = rf_core::history::display_name(&self.path);
 
         let frac = if self.total > 0 { (self.done as f32 / self.total as f32).clamp(0., 1.) } else { 0. };
@@ -334,7 +332,7 @@ impl Render for HashPanel {
                                     .when(value.is_some(), |d| d.cursor_pointer().hover(|s| s.bg(p.pressed)))
                                     .when(value.is_none(), |d| d.opacity(0.4))
                                     .child(if copied {
-                                        Icon::new(L::Check).size(px(14.)).text_color(green)
+                                        Icon::new(L::Check).size(px(14.)).text_color(p.success)
                                     } else {
                                         Icon::new(L::Copy).size(px(14.)).text_color(p.text_secondary)
                                     })
@@ -367,7 +365,7 @@ impl Render for HashPanel {
                             .children(verdict.map(|ok| {
                                 Icon::new(if ok { L::CircleCheck } else { L::CircleX })
                                     .size(px(18.))
-                                    .text_color(if ok { green } else { p.danger })
+                                    .text_color(if ok { p.success } else { p.danger })
                             })),
                     )
                     // where a pasted hash differs: its characters, the different ones in red, missing ones as a faint dot

@@ -106,17 +106,20 @@ impl crate::folder_view::FolderView {
         let mut sel: Vec<u32> = self.selected.iter().copied().collect();
         sel.sort_unstable();
         let items: Vec<PathBuf> = if background { Vec::new() } else { sel.iter().filter_map(|&i| self.shell_items.get(i as usize)).map(|c| PathBuf::from(&c.parsing)).collect() };
+        let Some(turn) = crate::ctx_menu::classic::Turn::take() else { return };
         let (tx, rx) = futures::channel::oneshot::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_classic(move |owner| {
             let mut pt = windows::Win32::Foundation::POINT::default();
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
             }
-            let r = match items.as_slice() {
-                [] => rf_win::ctxmenu::show_for_background(owner, std::path::Path::new(&parsing), (pt.x, pt.y), false, &[]),
-                [one] => rf_win::ctxmenu::show_for_one(owner, one, (pt.x, pt.y), false, &[]),
-                many => rf_win::ctxmenu::show_for_items(owner, many, (pt.x, pt.y), false, &[]),
+            use rf_win::ctxmenu::ShellTarget;
+            let target = match items.as_slice() {
+                [] => ShellTarget::Background(PathBuf::from(&parsing)),
+                [one] => ShellTarget::One(one.clone()),
+                _ => ShellTarget::Items(items),
             };
+            let r = rf_win::ctxmenu::show(owner, &target, (pt.x, pt.y), false, turn.menu(Default::default()));
             let _ = tx.send(r.map_err(|e| format!("{e:#}")));
         });
         cx.spawn(async move |this, cx| {
@@ -177,7 +180,7 @@ pub fn copy_ftp(cx: &mut gpui_kit::App, items: Vec<(String, bool)>, cut: bool) {
             match rf_win::remote::download_checked(url, *is_dir, &dest, &stop) {
                 Ok(f) => {
                     if f.left_out.is_empty() {
-                        whole.push((url.clone(), *is_dir));
+                        whole.push((url.clone(), *is_dir, f.arrived));
                     }
                     not_here.extend(f.left_out);
                     fetched.push(url.clone());
@@ -229,8 +232,8 @@ pub fn copy_ftp(cx: &mut gpui_kit::App, items: Vec<(String, bool)>, cut: bool) {
                     if flag.load(Ordering::SeqCst) {
                         return Ok(());
                     }
-                    for (url, is_dir) in &whole {
-                        rf_win::remote::delete(url, *is_dir)?;
+                    for (url, is_dir, arrived) in &whole {
+                        rf_win::remote::delete_fetched(url, *is_dir, arrived)?;
                     }
                     Ok(())
                 });

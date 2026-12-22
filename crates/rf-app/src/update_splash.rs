@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 pub const ARG: &str = "--update-splash";
@@ -52,7 +53,12 @@ impl Render for Splash {
                         .bottom_0()
                         .w(px(W * 0.3))
                         .bg(rgb(ORANGE))
-                        .with_animation("run", Animation::new(Duration::from_millis(1400)).repeat(), |d, t| d.left(px(-W * 0.3 + t * W * 1.3))),
+                        // (still, in the middle, with animations off: the toolkit would hold it at its start, out of sight)
+                        .map(|d| if cx.reduce_motion() {
+                            d.left(px(W * 0.35)).into_any_element()
+                        } else {
+                            d.with_animation("run", Animation::new(Duration::from_millis(1400)).repeat(), |d, t| d.left(px(-W * 0.3 + t * W * 1.3))).into_any_element()
+                        }),
                 ),
             )
     }
@@ -113,7 +119,12 @@ fn installed_windows() -> Vec<u32> {
 /// Shows the window until the updated rustyfiles has one of its own.
 pub fn run() {
     let before = installed_windows();
+    // (the one setting this window asks for; where the file is not found, Windows' own decides)
+    if let Some(s) = crate::settings::Settings::load_readonly() {
+        crate::settings::ANIM.store(s.animations as u8, std::sync::atomic::Ordering::Relaxed);
+    }
     gpui_kit::application().run(move |cx| {
+        crate::settings::follow_animations(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(W), px(H)), cx))),
             titlebar: None,

@@ -26,7 +26,7 @@ use rf_core::{Entry, attrs};
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeNameForVolumeMountPointW, MoveFileExW};
 use windows::core::PCWSTR;
 
-use crate::wide::{long_path, wide};
+use crate::wide::{long_path, verbatim, wide};
 
 /// Marks a user-facing Turkish text (the app translates it; a test there checks every one has an
 /// English pair).
@@ -259,14 +259,6 @@ pub fn bin_settings(path: &Path) -> BinSettings {
         }
     }
     out
-}
-
-/// The path in the `\\?\` form: names with a trailing dot or space, and long paths, mean what
-/// they say there.
-fn verbatim(p: &Path) -> PathBuf {
-    let mut w = long_path(p);
-    w.pop(); // NUL
-    PathBuf::from(OsString::from_wide(&w))
 }
 
 const ERROR_NOT_SAME_DEVICE: i32 = 17;

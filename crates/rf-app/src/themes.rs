@@ -150,6 +150,18 @@ fn rank(ext: &str) -> usize {
 }
 
 impl Theme {
+    /// The theme's colours over a palette: its dark or its light set, as the palette is.
+    fn paint(&self, p: &mut Palette) {
+        let set = if p.dark { &self.dark } else { &self.light };
+        for (k, c) in set {
+            if k == "address_bar_bg" {
+                p.address_bar_bg = Some(*c);
+            } else if let Some(slot) = field(p, k) {
+                *slot = *c;
+            }
+        }
+    }
+
     #[cfg(test)]
     pub fn has_both_palettes(&self) -> bool {
         !self.dark.is_empty() && !self.light.is_empty()
@@ -212,14 +224,8 @@ pub fn parse_hex(s: &str) -> Option<Hsla> {
 
 /// Puts the theme's colours over a palette (its dark or light set, as the palette is).
 pub fn apply(p: &mut Palette) {
-    let Some(t) = current() else { return };
-    let set = if p.dark { &t.dark } else { &t.light };
-    for (k, c) in set {
-        if k == "address_bar_bg" {
-            p.address_bar_bg = Some(*c);
-        } else if let Some(slot) = field(p, k) {
-            *slot = *c;
-        }
+    if let Some(t) = current() {
+        t.paint(p);
     }
 }
 
@@ -303,6 +309,26 @@ mod tests {
         assert!(!parse("font = ''\ntext_percent = 0").unwrap().has_overrides());
         let plain = parse("[dark]\ntext = '#FFFFFF'").unwrap();
         assert!(plain.font.is_none() && plain.text_percent.is_none());
+    }
+
+    /// Our own themes (the community's keep their makers' colours): the faint text was 3.6 : 1 at the lowest, and a theme is written by
+    /// hand.
+    #[test]
+    fn the_faintest_text_of_every_theme_of_ours_reads_on_its_surfaces() {
+        let themes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+        let mut seen = 0;
+        for file in std::fs::read_dir(themes).unwrap().map(|d| d.unwrap().path().join("theme.toml")).filter(|f| f.is_file()) {
+            let theme = parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            seen += 1;
+            for mut p in [Palette::light(), Palette::dark()] {
+                theme.paint(&mut p);
+                for (what, ground) in [("window", p.window_bg), ("content", p.content_bg), ("card", p.card_bg), ("sidebar", p.sidebar_bg)] {
+                    let r = crate::theme::contrast_ratio(p.text_tertiary.into(), ground.into());
+                    assert!(r >= 4.5, "{}, dark={}: {r:.2} on the {what}", file.display(), p.dark);
+                }
+            }
+        }
+        assert!(seen > 0);
     }
 
     #[test]

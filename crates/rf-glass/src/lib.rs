@@ -841,6 +841,13 @@ pub fn look() -> LookParams {
     *look_guard()
 }
 
+/// What the glass, with the look set now, makes of a plain picture of this brightness ([`backdrop_luma`]): red, green and blue, encoded,
+/// 0 to 1, for the dark or the light tint. For a program that has to know how strong a veil its text needs over the glass. The blur, the
+/// rim and strong colours are not in it, nor is the process's own [`set_tint_opacity_override`].
+pub fn graded(dark: bool, luma: f32) -> [f32; 3] {
+    gpu::Look::regular(dark, &look()).grey(luma)
+}
+
 /// Overrides the glass tint density (`0.0..=1.0`) for this process (used by the Dock process so Dock opacity works independently of global `hg_tint`).
 pub fn set_tint_opacity_override(opacity: Option<f32>) {
     let next = opacity.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));

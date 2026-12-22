@@ -80,6 +80,81 @@ pub struct OpState {
     open_dest: Option<std::path::PathBuf>,
     /// What the undo stack's top must hold for this operation to be undone from its card: a path it made.
     undo_mark: Option<Arc<std::sync::Mutex<Option<std::path::PathBuf>>>>,
+    /// What is left of it to try again, once it has failed.
+    again: AgainSlot,
+}
+
+/// What a failed operation is run again with: its arguments, only with what is left of them (SPEC-0005).
+#[derive(Debug, Clone, PartialEq)]
+enum Again {
+    /// `journal`: of the cut-off job a failed resume was to carry on.
+    Transfer { kind: Transfer, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf, record: bool, journal: Option<std::path::PathBuf> },
+    Delete { paths: Vec<std::path::PathBuf>, permanent: bool, record: bool },
+    Extract { archive: std::path::PathBuf, to: ExtractTo },
+}
+
+/// Filled by the worker of a run that failed.
+type AgainSlot = Arc<std::sync::Mutex<Option<Again>>>;
+
+/// What is at a path.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum OnDisk {
+    Gone,
+    File,
+    Folder,
+    /// The place does not answer: a drive that was pulled out, a share that is away, an item no path of the disk leads to.
+    Unknown,
+}
+
+fn on_disk(p: &Path) -> OnDisk {
+    // (the very item: by its plain path an `x.` is taken for the `x` beside it)
+    let itself = rf_win::wide::as_written(p);
+    match std::fs::symlink_metadata(&itself) {
+        Ok(_) if std::fs::metadata(&itself).is_ok_and(|m| m.is_dir()) => OnDisk::Folder,
+        Ok(_) => OnDisk::File,
+        // (everything on a drive that was pulled out is "not found": its root tells that from an item that is gone)
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && p.ancestors().last().is_some_and(|root| std::fs::metadata(root).is_ok()) => OnDisk::Gone,
+        Err(_) => OnDisk::Unknown,
+    }
+}
+
+impl Again {
+    /// Only what the run left undone (`None`: nothing). `done`: the engine's (item, where it went) pairs. What cannot be told stays
+    /// in: the new run asks about a name that is already there. Pure but for `on_disk`.
+    fn left(mut self, done: &[(std::path::PathBuf, std::path::PathBuf)], on_disk: &dyn Fn(&Path) -> OnDisk) -> Option<Self> {
+        let reported = |items: &[std::path::PathBuf], there: &dyn Fn(&Path) -> bool| -> HashSet<std::path::PathBuf> {
+            let asked: HashSet<&std::path::PathBuf> = items.iter().collect();
+            done.iter().filter(|(from, to)| asked.contains(from) && there(to)).map(|(from, _)| from.clone()).collect()
+        };
+        let items = match &mut self {
+            Again::Transfer { kind: Transfer::Copy, sources, .. } => {
+                // (a folder is reported although something in it failed, so only files count, and only while their copy is there)
+                let copied = reported(sources, &|to| on_disk(to) == OnDisk::File);
+                sources.retain(|s| !copied.contains(s));
+                sources
+            }
+            Again::Transfer { kind: Transfer::Move, sources, .. } => {
+                sources.retain(|s| on_disk(s) != OnDisk::Gone);
+                sources
+            }
+            Again::Delete { paths, .. } => {
+                // (one that was reported and is there again is another item)
+                let deleted = reported(paths, &|_| true);
+                paths.retain(|p| !deleted.contains(p) && on_disk(p) != OnDisk::Gone);
+                paths
+            }
+            Again::Extract { .. } => return Some(self),
+        };
+        (!items.is_empty()).then_some(self)
+    }
+}
+
+/// Called on the worker as its run ends: a failed one leaves in `slot` what "Yeniden dene" does. WHY here and not at the click: an item
+/// that takes a deleted one's name in between is another item.
+fn keep_for_retry(slot: &AgainSlot, r: &anyhow::Result<bool>, again: Again, done: &[(std::path::PathBuf, std::path::PathBuf)]) {
+    if r.is_err() {
+        *slot.lock().unwrap() = again.left(done, &on_disk);
+    }
 }
 
 /// A question from the copy engine, kept here so every window's strip or card can ask it, not
@@ -124,7 +199,18 @@ impl OpState {
             question: None,
             open_dest: None,
             undo_mark: None,
+            again: Default::default(),
         }
+    }
+
+    /// It failed, and something is left of it to try again.
+    fn can_retry(&self) -> bool {
+        matches!(self.phase, OpPhase::Failed(_)) && self.again.lock().unwrap().is_some()
+    }
+
+    /// What "Yeniden dene" would run.
+    fn retryable(&self) -> Option<Again> {
+        if self.can_retry() { self.again.lock().unwrap().clone() } else { None }
     }
 
     fn secs(&self) -> f64 {
@@ -419,9 +505,28 @@ impl Ops {
         if let Some(op) = self.ops.iter_mut().find(|o| o.id == id) {
             op.dismissed = true;
         }
+        self.settle_unseen();
+    }
+
+    /// The button is red only while a failure is left that nobody has looked at.
+    fn settle_unseen(&mut self) {
         if !self.ops.iter().any(|o| matches!(o.phase, OpPhase::Failed(_)) && !o.dismissed) {
             self.unseen_failure = false;
         }
+    }
+
+    /// Takes failed operation `id` off the list to be run again. `None` when it is not there any more: a second click runs nothing.
+    /// The new run plans the work afresh, so the journal of a failed resume is forgotten: carried on later, its old plan would copy
+    /// over files that were changed after the new run.
+    fn taken_for_retry(&mut self, id: u64) -> Option<Again> {
+        let at = self.ops.iter().position(|o| o.id == id)?;
+        let again = self.ops[at].retryable()?;
+        self.ops.remove(at);
+        self.settle_unseen();
+        if let Again::Transfer { journal: Some(journal), .. } = &again {
+            rf_win::fastcopy::discard(journal);
+        }
+        Some(again)
     }
 
     fn collapsed_toggled(&mut self, id: u64) {
@@ -529,6 +634,7 @@ pub(crate) struct OpView {
     pub collapsed: bool,
     pub open_dest: Option<std::path::PathBuf>,
     pub can_undo: bool,
+    pub can_retry: bool,
     pub action: Option<ResultAction>,
     pub brief: xfer::Brief,
 }
@@ -566,6 +672,7 @@ impl OpState {
             collapsed: self.collapsed,
             open_dest: self.open_dest.clone(),
             can_undo,
+            can_retry: self.can_retry(),
             action: self.action.clone(),
             brief: xfer::Brief { running, noticed: ran_ms >= xfer::CARD_APPEAR_MS, asking: question.is_some(), failed: matches!(self.phase, OpPhase::Failed(_)), dismissed: self.dismissed },
         }
@@ -660,7 +767,7 @@ pub fn start_with_id(
     let asking = Arc::new(AtomicBool::new(false));
     let bytes = Arc::new(ByteProgress::default());
     // questions about the operation go to the window it was started from
-    let origin = cx.active_window();
+    let origin = front_window(cx);
     let (tx, mut rx) = mpsc::unbounded::<Ev>();
     let (id, tick) = entity.update(cx, |ops, cx| {
         let id = ops.next;
@@ -954,6 +1061,98 @@ pub fn remove(cx: &mut App, id: u64) {
     });
 }
 
+/// Gives operation `id` the slot its worker leaves the rest of a failed run in (see [`keep_for_retry`]).
+fn set_retry(cx: &mut App, id: u64, slot: AgainSlot) {
+    let Some(entity) = cx.try_global::<OpsGlobal>().map(|g| g.0.clone()) else { return };
+    entity.update(cx, |ops, _| {
+        if let Some(op) = ops.ops.iter_mut().find(|o| o.id == id) {
+            op.again = slot;
+        }
+    });
+}
+
+/// "Yeniden dene" on a failed operation: what is left of it goes the way of its first run, with that run's questions. A delete is
+/// always asked about (what its first run was asked is not known here), and until then the failed card stays.
+pub(crate) fn retry(ops: &Entity<Ops>, id: u64, cx: &mut App) {
+    let Some(again) = ops.read(cx).ops.iter().find(|o| o.id == id).and_then(OpState::retryable) else { return };
+    let ops = ops.clone();
+    let list = ops.clone();
+    let take = move |cx: &mut App| {
+        list.update(cx, |o, cx| {
+            cx.notify();
+            o.taken_for_retry(id).is_some()
+        })
+    };
+    // (after the update of the window the click was in: the question may go to that window)
+    cx.defer(move |cx| match again {
+        Again::Transfer { kind, sources, dest, record, .. } => {
+            if take(cx) {
+                let cut = sources.clone();
+                let after = move |arrived: Vec<std::path::PathBuf>, _: &mut App| {
+                    if !arrived.is_empty() {
+                        crate::cut_marks::pasted(kind, &cut);
+                    }
+                };
+                transfer_inner(cx, kind, sources, dest, record, Some(Box::new(after)));
+            }
+        }
+        Again::Delete { paths, permanent, record } => {
+            let Some(w) = question_window(cx) else { return };
+            ops.update(cx, |o, cx| o.close(cx));
+            let run = move |recycled: Vec<std::path::PathBuf>, forever: Vec<std::path::PathBuf>, cx: &mut App| {
+                if !take(cx) {
+                    return;
+                }
+                for (paths, permanent) in [(recycled, false), (forever, true)] {
+                    if !paths.is_empty() {
+                        delete_ex(cx, paths, permanent, record);
+                    }
+                }
+            };
+            crate::ops::ask_delete_again(paths, permanent, run, w, cx);
+        }
+        Again::Extract { archive, to } => {
+            let probed = archive.clone();
+            let need = cx.background_spawn(async move { crate::archive_view::needs_password_now(&probed) });
+            cx.spawn(async move |cx| {
+                let need = need.await;
+                cx.update(|cx| {
+                    let asked = archive.clone();
+                    let go = std::rc::Rc::new(move |cx: &mut App| {
+                        if take(cx) {
+                            extract_now(cx, archive.clone(), to.clone());
+                        }
+                    });
+                    let then = go.clone();
+                    if need {
+                        ops.update(cx, |o, cx| o.close(cx));
+                    }
+                    if !need || !ask_password_in_front(cx, asked, move |cx| then(cx)) {
+                        go(cx);
+                    }
+                });
+            })
+            .detach();
+        }
+    });
+}
+
+/// The window in front. While that is the Status Center's popup, the window it was opened from: the popup goes as soon as it loses the
+/// keyboard, and a question asked in it would go with it.
+fn front_window(cx: &App) -> Option<AnyWindowHandle> {
+    let front = cx.active_window()?;
+    let popup = cx.try_global::<ScPopup>().and_then(|g| g.0).is_some_and(|w| w.window_id() == front.window_id());
+    let owner = if popup { cx.try_global::<OpsGlobal>().and_then(|g| g.0.read(cx).owner) } else { None };
+    owner.or(Some(front))
+}
+
+/// The main window a question is asked in: the one in front, else any. The window in front can be the right-click menu's own, which is
+/// closing: a prompt was drawn there and went with it, so no password was asked and nothing was extracted.
+fn question_window(cx: &App) -> Option<AnyWindowHandle> {
+    let main = crate::workspace::main_windows(cx);
+    front_window(cx).filter(|a| main.iter().any(|m| m.window_id() == a.window_id())).or_else(|| main.first().copied())
+}
+
 fn short(p: &Path) -> String {
     rf_core::history::display_name(p)
 }
@@ -1143,22 +1342,60 @@ fn copy_out_of_archive(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std
         reread(cx);
         cx.refresh_windows();
     });
-    start_with(
+    let again = AgainSlot::default();
+    let slot = again.clone();
+    let id = start_with_id(
         cx,
         title,
         move |t| {
-            let cancel = t.cancel.clone();
-            let mut prog = archive_progress(&t);
-            let real = match crate::archive_view::extract_items(&sources, &|| cancel.load(Ordering::Relaxed), &mut prog) {
-                Ok(r) => r,
-                Err(e) if e.downcast_ref::<rf_archive::Cancelled>().is_some() => return Ok(false),
-                Err(e) => return Err(e),
+            let copy = || {
+                let mut prog = archive_progress(&t);
+                let real = match crate::archive_view::extract_items(&sources, &|| t.cancel.load(Ordering::Relaxed), &mut prog) {
+                    Ok(r) => r,
+                    Err(e) if e.downcast_ref::<rf_archive::Cancelled>().is_some() => return Ok(false),
+                    Err(e) => return Err(e),
+                };
+                noted.note(Transfer::Copy, &real, &dest);
+                fileops::transfer_tracked(Transfer::Copy, &real, &dest, t.clone())
             };
-            noted.note(Transfer::Copy, &real, &dest);
-            fileops::transfer_tracked(Transfer::Copy, &real, &dest, t.clone())
+            let r = copy();
+            // (the engine's pairs name the extracted copies, not the entries: all of them are tried again)
+            keep_for_retry(&slot, &r, Again::Transfer { kind: Transfer::Copy, sources, dest, record: true, journal: None }, &[]);
+            r
         },
         Some(on_done),
     );
+    set_retry(cx, id, again);
+}
+
+/// Uploads `sources` into the server folder `dest`. `todo` ends as what a failure left undone: the chosen items not sent yet, and for a
+/// move all the chosen ones, since they are deleted here only once every one is up.
+fn upload(kind: Transfer, sources: &[std::path::PathBuf], dest: &Path, t: &Tracker, todo: &mut Vec<std::path::PathBuf>) -> anyhow::Result<bool> {
+    let url = dest.to_string_lossy().replace('\\', "/");
+    // (names already on the server are asked about first, as a copy on this PC asks: an upload wrote over them, #1716)
+    let there = rf_win::remote::list(&url)?;
+    let same = |a: &str, b: &str| rf_win::remote::same_name(&url, a, b);
+    let no_ask = |list: &[rf_win::fastcopy::Conflict]| Some(vec![rf_win::fastcopy::Resolve::KeepBoth; list.len()]);
+    let ask: &dyn Fn(&[rf_win::fastcopy::Conflict]) -> Option<Vec<rf_win::fastcopy::Resolve>> = match &t.ask {
+        Some(ask) => ask,
+        None => &no_ask,
+    };
+    let Some(plan) = plan_upload(sources, dest, &there, &same, ask) else { return Ok(false) };
+    // (a move takes away here only what went up: what was skipped stays)
+    let sent: Vec<std::path::PathBuf> = plan.iter().map(|(s, _)| s.clone()).collect();
+    *todo = sent.clone();
+    for (i, (s, name)) in plan.iter().enumerate() {
+        if let Err(e) = rf_win::remote::upload_tree_as(s, &url, name) {
+            if kind == Transfer::Copy {
+                todo.drain(..i);
+            }
+            return Err(e.into());
+        }
+    }
+    if kind == Transfer::Move && !sent.is_empty() {
+        fileops::delete(&sent, false)?;
+    }
+    Ok(true)
 }
 
 fn transfer_now(
@@ -1184,7 +1421,6 @@ fn transfer_now(
     // onto an FTP server: the server's own upload, folders with all they hold (Windows' FTP folder cannot be reached through its
     // engine, issue 223); a move deletes the local items once they are all up
     if rf_win::ftp::is_remote(&dest) {
-        let url = dest.to_string_lossy().replace('\\', "/");
         let title = format!("{}: {} → {}", t!("Kopyalanıyor"), named(&sources), short(&dest));
         let (reread, noted) = reread_after();
         let on_done: OnDone = Box::new(move |_, cx: &mut App| {
@@ -1193,32 +1429,21 @@ fn transfer_now(
             }
             reread(cx);
         });
-        start_with(
+        let again = AgainSlot::default();
+        let slot = again.clone();
+        let id = start_with_id(
             cx,
             title,
             move |t| {
                 noted.note(kind, &sources, &dest);
-                // (names already on the server are asked about first, as a copy on this PC asks: an upload wrote over them, #1716)
-                let there = rf_win::remote::list(&url)?;
-                let same = |a: &str, b: &str| rf_win::remote::same_name(&url, a, b);
-                let no_ask = |list: &[rf_win::fastcopy::Conflict]| Some(vec![rf_win::fastcopy::Resolve::KeepBoth; list.len()]);
-                let ask: &dyn Fn(&[rf_win::fastcopy::Conflict]) -> Option<Vec<rf_win::fastcopy::Resolve>> = match &t.ask {
-                    Some(ask) => ask,
-                    None => &no_ask,
-                };
-                let Some(plan) = plan_upload(&sources, &dest, &there, &same, ask) else { return Ok(false) };
-                for (s, name) in &plan {
-                    rf_win::remote::upload_tree_as(s, &url, name)?;
-                }
-                // (a move takes away here only what went up: what was skipped stays)
-                let sent: Vec<std::path::PathBuf> = plan.into_iter().map(|(s, _)| s).collect();
-                if kind == Transfer::Move && !sent.is_empty() {
-                    fileops::delete(&sent, false)?;
-                }
-                Ok(true)
+                let mut todo = sources.clone();
+                let r = upload(kind, &sources, &dest, &t, &mut todo);
+                keep_for_retry(&slot, &r, Again::Transfer { kind, sources: todo, dest, record, journal: None }, &[]);
+                r
             },
             Some(on_done),
         );
+        set_retry(cx, id, again);
         return;
     }
     let verb = match kind {
@@ -1259,6 +1484,8 @@ fn transfer_now(
     let mark = Arc::new(std::sync::Mutex::new(None::<std::path::PathBuf>));
     let marker = mark.clone();
     let listed = sources.clone();
+    let again = AgainSlot::default();
+    let slot = again.clone();
     let id = start_with_id(cx, title, move |t| {
         let _arriving = Arriving::bringing(&dest, &sources);
         noted.note(kind, &sources, &dest);
@@ -1289,6 +1516,9 @@ fn transfer_now(
             crate::places::note_arrivals(&tops);
         }
         *landed.lock().unwrap() = tops;
+        // (with a check after the copy, a file the engine reported may be one that did not pass it)
+        let checked = fast && verify != rf_win::fastcopy::Verify::Off;
+        keep_for_retry(&slot, &r, Again::Transfer { kind, sources, dest, record, journal: None }, if checked { &[] } else { &pairs });
         if record && !pairs.is_empty() {
             *marker.lock().unwrap() = pairs.first().map(|(_, made)| made.clone());
             crate::undo::push(crate::undo::UndoOp::Transferred { kind, pairs });
@@ -1296,6 +1526,7 @@ fn transfer_now(
         r
     }, Some(on_done));
     set_extras(cx, id, Some(words), Some(open_dest), record.then_some(mark));
+    set_retry(cx, id, again);
     set_names(cx, id, &listed);
 }
 
@@ -1487,11 +1718,17 @@ pub fn resume_job(cx: &mut App, job: rf_win::fastcopy::Interrupted) {
     let limit = u64::from(cx.global::<crate::settings::Settings>().copy_speed_limit) << 20;
     let (reread, noted) = reread_after();
     let on_done: OnDone = Box::new(move |_, cx: &mut App| reread(cx));
-    start_with(cx, title, move |t| {
+    let again = AgainSlot::default();
+    let slot = again.clone();
+    let id = start_with_id(cx, title, move |t| {
         noted.note(job.kind, &job.sources, &job.dest);
         t.limit.store(limit, Ordering::Relaxed);
-        rf_win::fastcopy::resume(&job.journal, t)
+        let r = rf_win::fastcopy::resume(&job.journal, t);
+        // (which files were done before the cut is only in the journal: all are tried again, and those there are asked about)
+        keep_for_retry(&slot, &r, Again::Transfer { kind: job.kind, sources: job.sources, dest: job.dest, record: true, journal: Some(job.journal) }, &[]);
+        r
     }, Some(on_done));
+    set_retry(cx, id, again);
 }
 
 pub fn archive_progress_pub(t: &Tracker) -> impl FnMut(rf_archive::Progress) + '_ {
@@ -1637,28 +1874,22 @@ pub fn move_pick(cx: &mut App, sources: Vec<std::path::PathBuf>) {
 /// Asks for the password of the last archive of `rest`, starts it, and goes on with the others.
 fn ask_then_extract(cx: &mut App, mut rest: Vec<std::path::PathBuf>, to: ExtractTo) {
     let Some(archive) = rest.pop() else { return };
-    // The question goes to a main window. The window in front can be the right-click menu's own, which is closing: the prompt was
-    // drawn there and went with it, so no password was asked and nothing was extracted.
-    let main = crate::workspace::main_windows(cx);
-    let front = cx.active_window().filter(|a| main.iter().any(|m| m.window_id() == a.window_id())).or_else(|| main.first().copied());
-    if let Some(w) = front {
-        let (a, t, r) = (archive.clone(), to.clone(), rest.clone());
-        let asked = w
-            .update(cx, |_, window, cx| {
-                crate::archive_view::ask_password(archive.clone(), false, window, cx, move |cx| {
-                    extract_now(cx, a.clone(), t.clone());
-                    // (the prompt is still closing: the next one opens after it)
-                    let (r, t) = (r.clone(), t.clone());
-                    cx.defer(move |cx| ask_then_extract(cx, r, t));
-                })
-            })
-            .is_ok();
-        if asked {
-            return;
-        }
+    let (a, t, r) = (archive.clone(), to.clone(), rest.clone());
+    let asked = ask_password_in_front(cx, archive.clone(), move |cx| {
+        extract_now(cx, a.clone(), t.clone());
+        // (the prompt is still closing: the next one opens after it)
+        let (r, t) = (r.clone(), t.clone());
+        cx.defer(move |cx| ask_then_extract(cx, r, t));
+    });
+    if !asked {
+        extract_now(cx, archive, to.clone());
+        ask_then_extract(cx, rest, to);
     }
-    extract_now(cx, archive, to.clone());
-    ask_then_extract(cx, rest, to);
+}
+
+/// Asks for `archive`'s password in the main window in front, then `then`. False when there is no window to ask in.
+fn ask_password_in_front(cx: &mut App, archive: std::path::PathBuf, then: impl Fn(&mut App) + 'static) -> bool {
+    question_window(cx).is_some_and(|w| w.update(cx, |_, window, cx| crate::archive_view::ask_password(archive, false, window, cx, then)).is_ok())
 }
 
 fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
@@ -1671,6 +1902,7 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
     let made2 = made.clone();
     let taken = cx.global::<crate::settings::Settings>().extract_taken;
     let (reread, noted) = reread_after();
+    let again = Again::Extract { archive: archive.clone(), to: to.clone() };
     let work = move |t: Arc<Tracker>| {
         // an archive inside another archive (issue 2973) is extracted from its copy and what
         // comes out lands beside the outer archive: its own place is inside that file
@@ -1728,13 +1960,22 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
             }
         }
     });
-    start_with(cx, title, work, Some(done));
+    let slot = AgainSlot::default();
+    let kept = slot.clone();
+    let work = move |t: Arc<Tracker>| {
+        let r = work(t);
+        keep_for_retry(&kept, &r, again, &[]);
+        r
+    };
+    let id = start_with_id(cx, title, work, Some(done));
+    set_retry(cx, id, slot);
 }
 
 /// What an upload of `sources` into the server folder `dest` sends, and under which name: a name the folder already has (`there`,
 /// compared by `same`) is asked about (`ask`) as a copy on this PC asks. Replace sends it as it is (a folder is written into),
 /// Skip leaves it out, Keep both and "another name" send it under a free name. A file against a folder cannot replace: it is
-/// kept beside. `None`: the question was cancelled, nothing is sent.
+/// kept beside, and so is an item whose name another of `sources` already took (two folders' `r.txt`: the second was written over
+/// the first, and a move then deleted both here, as issue 2190). `None`: the question was cancelled, nothing is sent.
 fn plan_upload(
     sources: &[std::path::PathBuf],
     dest: &std::path::Path,
@@ -1745,14 +1986,22 @@ fn plan_upload(
     use rf_win::fastcopy::{Conflict, Resolve};
     let mut plan: Vec<(std::path::PathBuf, String)> = Vec::new();
     let mut clashes: Vec<(Conflict, String)> = Vec::new();
+    let given = |plan: &[(std::path::PathBuf, String)], n: &str| plan.iter().any(|(_, p)| same(p, n));
+    // (a name neither on the server nor given to another item of this upload)
+    let free = |plan: &[(std::path::PathBuf, String)], wanted: String, is_dir: bool| {
+        let taken = |n: &str| there.iter().any(|e| same(&e.name, n)) || given(plan, n);
+        if taken(&wanted) { rf_win::remote::kept_name(&wanted, is_dir, &taken) } else { wanted }
+    };
     for s in sources {
         let name = s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // (the item that is sent, not the `x` Windows reads a plain `x.` as)
+        let meta = std::fs::metadata(rf_win::wide::as_written(s)).ok();
+        let src_dir = meta.as_ref().is_some_and(|m| m.is_dir());
         let Some(e) = there.iter().find(|e| same(&e.name, &name)) else {
+            let name = free(&plan, name, src_dir);
             plan.push((s.clone(), name));
             continue;
         };
-        let meta = std::fs::metadata(s).ok();
-        let src_dir = meta.as_ref().is_some_and(|m| m.is_dir());
         clashes.push((
             Conflict {
                 src: s.clone(),
@@ -1775,16 +2024,14 @@ fn plan_upload(
         let r = if r == Resolve::Replace && c.mismatched() { Resolve::KeepBoth } else { r };
         let wanted = match &r {
             Resolve::Skip => continue,
-            Resolve::Replace => {
+            Resolve::Replace if !given(&plan, &name) => {
                 plan.push((c.src, name));
                 continue;
             }
             Resolve::As(n) if !n.trim().is_empty() && n.trim() == n && n != "." && n != ".." && !n.contains(['/', '\\']) => n.clone(),
             _ => name,
         };
-        // (a name neither on the server nor given to another item of this upload)
-        let taken = |n: &str| there.iter().any(|e| same(&e.name, n)) || plan.iter().any(|(_, p)| same(p, n));
-        let name = if taken(&wanted) { rf_win::remote::kept_name(&wanted, c.src_dir, &taken) } else { wanted };
+        let name = free(&plan, wanted, c.src_dir);
         plan.push((c.src, name));
     }
     Some(plan)
@@ -2140,6 +2387,8 @@ fn delete_now(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, rec
     let marker = mark.clone();
     let listed = paths.clone();
     let deleted = paths.clone();
+    let again = AgainSlot::default();
+    let slot = again.clone();
     let (reread, noted) = reread_after();
     let on_done: OnDone = Box::new(move |_, cx: &mut App| {
         reread(cx);
@@ -2174,6 +2423,7 @@ fn delete_now(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, rec
             fileops::delete_tracked(&paths, permanent, t.clone())
         };
         let pairs = t.results.lock().unwrap().clone();
+        keep_for_retry(&slot, &r, Again::Delete { paths, permanent, record }, &pairs);
         if record && !permanent && !pairs.is_empty() {
             *marker.lock().unwrap() = pairs.first().map(|(_, bin)| bin.clone());
             crate::undo::push(crate::undo::UndoOp::Recycled { pairs });
@@ -2183,6 +2433,7 @@ fn delete_now(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, rec
     if record && !permanent {
         set_extras(cx, id, None, None, Some(mark));
     }
+    set_retry(cx, id, again);
     set_names(cx, id, &listed);
 }
 
@@ -2288,13 +2539,14 @@ pub fn render_button(ops: &Entity<Ops>, p: &Palette, cx: &App) -> AnyElement {
                     .absolute()
                     .top(px(2.))
                     .right(px(2.))
-                    .min_w(px(14.))
-                    .h(px(14.))
+                    .min_w(theme::micro_box(15.))
+                    .h(theme::micro_box(15.))
                     .px(px(3.))
                     .rounded_full()
                     .bg(p.accent)
                     .text_color(p.accent_text)
-                    .text_size(px(9.))
+                    .text_size(theme::micro())
+                    .line_height(theme::micro_box(13.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -2399,6 +2651,33 @@ pub fn render_flyout(ops: &Entity<Ops>, p: &Palette, top: Pixels, cx: &App) -> O
     )
 }
 
+/// What a screen reader says for a failed operation's button: which one it tries again.
+pub(crate) fn retry_name(title: &str) -> String {
+    format!("{}: {title}", t!("Yeniden dene"))
+}
+
+/// A button in an operation's row: Tab reaches it, Enter and Space press it, a screen reader says `name`.
+fn row_button(id: impl Into<ElementId>, p: &Palette, label: String, name: String) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(name)
+        .flex_shrink_0()
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .px_2()
+        .rounded(theme::RADIUS_SM)
+        .border_1()
+        .border_color(transparent_black())
+        .text_color(p.accent)
+        .cursor_pointer()
+        .hover(|s| s.bg(p.pressed))
+        .tab_index(0)
+        .focus_visible(p.focus_ring())
+        .child(label)
+}
+
 fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyElement {
     let frac = if op.total > 0 { op.done as f32 / op.total as f32 } else { 0.0 };
     let is_paused = op.paused.load(Ordering::Relaxed);
@@ -2430,7 +2709,7 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyEleme
     };
     let icon_color = match &op.phase {
         OpPhase::Running => p.accent,
-        OpPhase::Done => gpui_kit::rgb(0x30D158).into(),
+        OpPhase::Done => p.success,
         _ => color,
     };
     h_flex()
@@ -2502,20 +2781,15 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyEleme
                         }))
                         .children(op.action.as_ref().filter(|_| !running || op.live).map(|(label, run)| {
                             let run = run.clone();
-                            div()
-                                .id(("op-act", op.id as usize))
-                                .flex_shrink_0()
-                                .h(px(24.))
-                                .flex()
-                                .items_center()
-                                .px_2()
-                                .rounded(theme::RADIUS_SM)
-                                .text_color(p.accent)
-                                .cursor_pointer()
-                                .hover(|s| s.bg(p.pressed))
-                                .tab_index(0)
-                                .child(label.clone())
-                                .on_click(move |_, _, cx| run(cx))
+                            row_button(("op-act", op.id as usize), p, label.clone(), label.clone()).on_click(move |_, _, cx| run(cx))
+                        }))
+                        .children(op.can_retry().then(|| {
+                            let ops = ops.clone();
+                            row_button(("op-retry", op.id as usize), p, t!("Yeniden dene").into(), retry_name(&op.title)).on_click(move |_, window, cx| {
+                                // (the button goes with its row: the keyboard must not stay on it)
+                                window.blur(cx);
+                                retry(&ops, op_id, cx)
+                            })
                         })),
                 ),
         )
@@ -2598,9 +2872,11 @@ fn fmt_duration_with(secs: f32, (sec, min, hour): (&str, &str, &str)) -> String 
 #[cfg(test)]
 mod tests {
     use super::plan_upload;
-    use super::{Glance, OpPhase, OpState, Ops, Ordering, Question, fmt_duration_with, glance_of};
+    use super::{Again, ExtractTo, Glance, OnDisk, OpPhase, OpState, Ops, Ordering, Question, fmt_duration_with, glance_of, on_disk};
     use rf_core::transfer::{self as xfer, Stage};
     use rf_win::fastcopy::Resolve;
+    use rf_win::fileops::Transfer;
+    use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -2859,6 +3135,89 @@ mod tests {
         assert!(!o.ops[0].collapsed);
     }
 
+    /// The items a retry of `again` takes after a run that reported `done`, on a disk where `gone` and `folders` are what they say,
+    /// `X:` is away and everything else is a file.
+    fn left_of(again: Again, done: &[(&str, &str)]) -> Vec<String> {
+        let disk = |p: &Path| match p.to_str().unwrap() {
+            s if s.starts_with("X:") => OnDisk::Unknown,
+            s if s.contains("gone") => OnDisk::Gone,
+            s if s.contains("folder") => OnDisk::Folder,
+            _ => OnDisk::File,
+        };
+        let done: Vec<(PathBuf, PathBuf)> = done.iter().map(|(a, b)| (a.into(), b.into())).collect();
+        match again.left(&done, &disk) {
+            Some(Again::Transfer { sources, .. }) => sources,
+            Some(Again::Delete { paths, .. }) => paths,
+            Some(Again::Extract { archive, .. }) => vec![archive],
+            None => Vec::new(),
+        }
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+    }
+
+    fn paths(list: &[&str]) -> Vec<PathBuf> {
+        list.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn a_retry_takes_only_what_is_left() {
+        let transfer = |kind, list: &[&str]| Again::Transfer { kind, sources: paths(list), dest: "D:/to".into(), record: true, journal: None };
+        let delete = |list: &[&str]| Again::Delete { paths: paths(list), permanent: false, record: true };
+        let went = [("C:/a", "D:/to/a"), ("C:/folder", "D:/to/folder"), ("C:/lost", "D:/to/lost-gone"), ("C:/off", "X:/off")];
+        // a folder may have arrived in part, and a copy that is not there did not arrive
+        assert_eq!(left_of(transfer(Transfer::Copy, &["C:/a", "C:/folder", "C:/lost", "C:/off", "C:/b"]), &went), ["C:/folder", "C:/lost", "C:/off", "C:/b"]);
+        // a move is over for what left its place, whatever was reported
+        assert_eq!(left_of(transfer(Transfer::Move, &["C:/a", "C:/gone", "X:/away"]), &went), ["C:/a", "X:/away"]);
+        // a deleted item's name may be another item's by now: what was reported is not deleted again
+        assert_eq!(left_of(delete(&["C:/a", "C:/gone", "C:/b", "X:/away"]), &went), ["C:/b", "X:/away"]);
+        let zip = Again::Extract { archive: "C:/x.zip".into(), to: ExtractTo::Here };
+        assert_eq!(left_of(zip, &[]), ["C:/x.zip"]);
+        assert_eq!(delete(&["C:/gone"]).left(&[], &|_| OnDisk::Gone), None, "nothing left, no button");
+    }
+
+    #[test]
+    fn an_item_on_a_drive_that_is_away_is_not_gone() {
+        let dir = std::env::temp_dir().join(format!("rf-on-disk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("f"), b"x").unwrap();
+        assert_eq!(on_disk(&dir), OnDisk::Folder);
+        assert_eq!(on_disk(&dir.join("f")), OnDisk::File);
+        assert_eq!(on_disk(&dir.join("no/such")), OnDisk::Gone);
+        let _ = std::fs::remove_dir_all(&dir);
+        for away in [r"\\?\Volume{00000000-0000-0000-0000-000000000000}\x", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "ftp://host/x"] {
+            assert_eq!(on_disk(Path::new(away)), OnDisk::Unknown, "{away}");
+        }
+    }
+
+    #[test]
+    fn a_failed_operation_is_retried_once() {
+        let again = Again::Delete { paths: paths(&["C:/a"]), permanent: true, record: true };
+        let with = |id, phase| OpState { again: std::sync::Arc::new(std::sync::Mutex::new(Some(again.clone()))), ..op(id, "delete", phase, 0, 1) };
+        let mut ops = Ops::blank();
+        ops.unseen_failure = true;
+        ops.ops = vec![with(1, OpPhase::Failed("denied".into())), with(2, OpPhase::Running), with(3, OpPhase::Cancelled), op(4, "git", OpPhase::Failed("x".into()), 0, 1)];
+        assert_eq!(ops.views().iter().map(|v| (v.id, v.can_retry)).collect::<Vec<_>>(), [(1, true), (2, false), (4, false)]);
+        assert_eq!(ops.taken_for_retry(1), Some(again.clone()));
+        assert_eq!(ops.taken_for_retry(1), None, "a second click");
+        assert_eq!((ops.taken_for_retry(2), ops.taken_for_retry(3), ops.taken_for_retry(4)), (None, None, None));
+        assert!(ops.unseen_failure, "the other failure is still unseen");
+        ops.dismissed(4);
+        assert!(!ops.unseen_failure);
+    }
+
+    #[test]
+    fn a_retried_resume_is_not_offered_again() {
+        let journal = std::env::temp_dir().join(format!("rf-retried-{}.jrn", std::process::id()));
+        std::fs::write(&journal, b"x").unwrap();
+        let again = Again::Transfer { kind: Transfer::Copy, sources: paths(&["C:/a"]), dest: "D:/to".into(), record: true, journal: Some(journal.clone()) };
+        let mut ops = Ops::blank();
+        ops.ops = vec![OpState { again: std::sync::Arc::new(std::sync::Mutex::new(Some(again))), ..op(1, "copy", OpPhase::Failed("x".into()), 0, 1) }];
+        assert!(ops.ops[0].can_retry() && journal.exists(), "until the retry is taken the job can be carried on");
+        assert!(ops.taken_for_retry(1).is_some());
+        assert!(!journal.exists());
+    }
+
     #[test]
     fn the_wake_up_runs_once_per_run_and_only_for_work_that_is_not_waiting() {
         let mut o = Ops::blank();
@@ -2933,6 +3292,36 @@ mod tests {
         assert_eq!(bad.view().stage, Stage::Hidden);
     }
 
+    /// Windows reads `d.` as `d` in a plain path: the question showed the size, time and type of the file beside the one sent, and a retry
+    /// took the one for the other.
+    #[test]
+    fn an_item_whose_name_ends_in_a_dot_is_looked_at_itself() {
+        use super::{OnDisk, on_disk};
+        use rf_core::{Entry, EntryKind};
+        use rf_win::wide::as_written;
+        let dir = std::env::temp_dir().join(format!("rf-plan-upload-dot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(as_written(&dir));
+        std::fs::create_dir_all(as_written(&dir.join("v."))).unwrap();
+        for (f, body) in [("v", "here"), ("d.", "the longer one"), ("d", "here"), ("gone", "here")] {
+            std::fs::write(as_written(&dir.join(f)), body).unwrap();
+        }
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        std::fs::OpenOptions::new().write(true).open(as_written(&dir.join("d."))).unwrap().set_modified(old).unwrap();
+        let there = ["d.", "v."].map(|n| Entry::new(n, EntryKind::File, 9, 0, 0, 0));
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ask = |list: &[rf_win::fastcopy::Conflict]| {
+            asked.borrow_mut().extend_from_slice(list);
+            None
+        };
+        let sources = [dir.join("d."), dir.join("v.")];
+        assert!(plan_upload(&sources, std::path::Path::new("sftp://me@h/srv"), &there, &|a, b| a == b, &ask).is_none());
+        let seen: Vec<_> = asked.borrow().iter().map(|c| (c.src.clone(), c.src_size, c.src_dir)).collect();
+        assert_eq!(seen, [(sources[0].clone(), 14, false), (sources[1].clone(), 0, true)]);
+        assert_eq!(asked.borrow()[0].src_time, Some(old));
+        assert_eq!([on_disk(&dir.join("v.")), on_disk(&dir.join("gone."))], [OnDisk::Folder, OnDisk::Gone]);
+        let _ = std::fs::remove_dir_all(as_written(&dir));
+    }
+
     /// An upload onto a server asks about the names already there, as a copy on this PC does (#1716: it wrote over them).
     #[test]
     fn an_upload_asks_about_names_already_on_the_server() {
@@ -2992,6 +3381,23 @@ mod tests {
         assert_eq!(n.get(), 6);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Two chosen items of one name (search results mix folders) went up under it one over the other, and a move then deleted both
+    /// here (as issue 2190 on this PC).
+    #[test]
+    fn two_items_of_one_name_go_up_under_two_names() {
+        use rf_core::{Entry, EntryKind};
+        let sources = [r"C:\rf-none\a\r.txt", r"C:\rf-none\b\R.txt", r"C:\rf-none\c\r (2).txt"].map(std::path::PathBuf::from);
+        let any_case = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        let replace = |list: &[rf_win::fastcopy::Conflict]| Some(vec![Resolve::Replace; list.len()]);
+        for (there, want) in [
+            (vec![], ["r.txt", "R (2).txt", "r (2) (2).txt"]),
+            (vec![Entry::new("r.txt", EntryKind::File, 9, 0, 0, 0)], ["r (2).txt", "r.txt", "R (3).txt"]),
+        ] {
+            let plan = plan_upload(&sources, std::path::Path::new("ftp://h/d"), &there, &any_case, &replace).unwrap();
+            assert_eq!(plan.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(), want);
+        }
+    }
 }
 
 // ---------- Acrylic popup (Windows 11 flyout material) ----------
@@ -3040,7 +3446,7 @@ fn open_popup(ops: &Entity<Ops>, owner: AnyWindowHandle, cx: &mut App) -> Option
         .update(cx, |_, w, cx| (w.bounds().origin, w.viewport_size().width, Palette::for_window(w).dark, crate::theme::popup_display(w, cx), crate::look::window::hwnd_of(w)))
         .ok()?;
     // the popup menus' material when it is not Automatic, as the menus have it (issue 380); an opaque one draws the card
-    let material = cx.global::<crate::settings::Settings>().menu_material;
+    let material = crate::theme::menu_material(cx);
     // on HyperGlass the panel is on the same glass as the menus (it was Acrylic there)
     let (liquid, bg) = material.resolve(crate::glass::liquid(owner_hwnd), explorer_style, crate::settings::materials_available(), crate::settings::glass_available());
     let explorer_style = bg == WindowBackgroundAppearance::Opaque;
@@ -3103,7 +3509,13 @@ struct ScView {
 impl ScView {
     fn new(ops: Entity<Ops>, explorer_style: bool, liquid: bool, dark: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subs = vec![
-            cx.observe(&ops, |_, _, cx| cx.notify()),
+            cx.observe_in(&ops, window, |this: &mut Self, _, window, cx| {
+                // (a row's button that was pressed is gone: Escape and Tab still work)
+                if window.focused(cx).is_none() {
+                    window.focus(&this.focus, cx);
+                }
+                cx.notify()
+            }),
             // clicking anywhere else closes it, like a Windows 11 flyout (not while a screenshot is being taken: see
             // `fluent_menu::observe_lost`)
             crate::fluent_menu::observe_lost(window, cx, |this: &mut Self, _, cx| {
@@ -3139,7 +3551,7 @@ impl Render for ScView {
             .when(self.explorer_style, |d| d.rounded(theme::RADIUS).bg(p.card_bg).border_1().border_color(p.border).shadow_lg())
             .when(!self.explorer_style, |d| {
                 let fill = match &self.glass {
-                    Some(g) => Some(crate::glass_watch::panel_fill(p.dark, g.fallback())),
+                    Some(g) => Some(g.fill(&p)),
                     None => crate::theme::popup_fill(&p),
                 };
                 d.when_some(fill, |d, f| d.bg(f))
@@ -3148,10 +3560,11 @@ impl Render for ScView {
             // (a window of its own, opened without the main window's root: the font chosen in Settings is set here, issue 913)
             .font_family(gpui_kit::component::theme::Theme::global(cx).font_family.clone())
             .text_color(p.text)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    this.ops.update(cx, |o, cx| o.close(cx));
-                }
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| match ev.keystroke.key.as_str() {
+                "escape" => this.ops.update(cx, |o, cx| o.close(cx)),
+                "tab" if ev.keystroke.modifiers.shift => window.focus_prev(cx),
+                "tab" => window.focus_next(cx),
+                _ => {}
             }))
             .child(
                 div()
@@ -3271,7 +3684,7 @@ fn update_row(p: &Palette) -> Option<AnyElement> {
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .cursor_pointer()
-                                .hover(|s| s.opacity(0.9))
+                                .hover(|s| p.dialog_primary_hover(s)).active(|s| s.bg(p.dialog_colored_button(p.accent, true)))
                                 .child(if store { t!("Microsoft Store'da aç") } else { t!("Yeniden başlat") })
                                 .on_click(move |_, _, cx| {
                                     if store {
@@ -3353,7 +3766,7 @@ pub fn update_toast(p: &Palette, picker: bool, dismissed: Option<&str>) -> Optio
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
-                            .hover(|s| s.opacity(0.9))
+                            .hover(|s| p.dialog_primary_hover(s)).active(|s| s.bg(p.dialog_colored_button(p.accent, true)))
                             .child(t!("Yeniden başlat"))
                             .on_click(|_, _, cx| {
                                 crate::installer::restart_to_update_saving(cx);

@@ -18,7 +18,7 @@ use gpui_kit::*;
 
 use crate::dock::{parts, parts_status};
 use crate::dock::size_pref::DockSizePref;
-use crate::settings::{self, DockAppsWhere, DockMagnify, DockMaximizedBackdrop, Settings};
+use crate::settings::{self, DockAppsWhere, DockMagnify, DockMaximizedBackdrop, DockPosition, Settings};
 use crate::settings_view::{SliderSpec, button, card_body, dropdown, dropdown_with_disabled, hg_focus, section, shell, slider_dragged, slider_for, sw, switch};
 use crate::t;
 use crate::theme::Palette;
@@ -55,12 +55,12 @@ impl Section {
         }
     }
 
-    /// The title where the Dock is: on the right edge of the screen its islands stand top, middle and bottom (issue 907: "LEFT
+    /// The title where the Dock is: at a side edge of the screen its islands stand top, middle and bottom (issue 907: "LEFT
     /// ISLAND" named the island at the top).
     pub(crate) fn title_at(self, position: crate::settings::DockPosition) -> &'static str {
-        match (self, position) {
-            (Section::Left, crate::settings::DockPosition::Right) => t!("ÜST ADA"),
-            (Section::Right, crate::settings::DockPosition::Right) => t!("ALT ADA"),
+        match (self, position.edge().is_vertical()) {
+            (Section::Left, true) => t!("ÜST ADA"),
+            (Section::Right, true) => t!("ALT ADA"),
             _ => self.title(),
         }
     }
@@ -287,9 +287,9 @@ pub(crate) fn entries() -> Vec<Entry> {
             General,
             dock,
             L::PanelRight,
-            t!("Dock sağ kenarda"),
-            Some(t!("Dock'u ekranın sağ kenarına taşı. Kapalıyken alt kenarda kalır.")),
-            Control::Switch(|s| s.dock_position == crate::settings::DockPosition::Right, |s, v| s.dock_position = if v { crate::settings::DockPosition::Right } else { crate::settings::DockPosition::Bottom }),
+            t!("Dock konumu"),
+            Some(t!("Dock'un ekranın hangi kenarında duracağı.")),
+            Control::Pick(|s| s.dock_position as u8, |s, v| s.dock_position = POSITIONS.into_iter().find(|p| *p as u8 == v).unwrap_or_default(), position_choices),
         ),
         e(
             "dock-size",
@@ -318,7 +318,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             dock,
             L::ArrowDownToLine,
             t!("Dock'u otomatik gizle"),
-            Some(t!("Dock ekranın altında saklanır, imleç alt kenara gelince çıkar ve imleç ayrılınca yeniden saklanır. Açıkken pencereler için yer ayırmaz.")),
+            Some(t!("Dock ekranın kenarında saklanır, imleç o kenara gelince çıkar ve imleç ayrılınca yeniden saklanır. Açıkken pencereler için yer ayırmaz.")),
             Control::Switch(|s| s.dock_autohide, |s, v| s.dock_autohide = v),
         ),
         e(
@@ -348,7 +348,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             Needs::AutoHide,
             L::MoveVertical,
             t!("Kayarak gizlen"),
-            Some(t!("Otomatik gizleme açıkken Dock bir anda kaybolmak yerine ekranın kenarından aşağı kayar ve yukarı kayarak geri gelir.")),
+            Some(t!("Otomatik gizleme açıkken Dock bir anda kaybolmak yerine ekranın kenarından dışarı kayar ve kayarak geri gelir.")),
             Control::Switch(|s| s.dock_autohide_slide, |s, v| s.dock_autohide_slide = v),
         ),
         e(
@@ -478,7 +478,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             General,
             dock,
             L::PanelLeft,
-            if crate::settings::dock_on_right() { t!("Çalışmayan sabit uygulamalar üstte") } else { t!("Çalışmayan sabit uygulamalar solda") },
+            if crate::settings::dock_is_vertical() { t!("Çalışmayan sabit uygulamalar üstte") } else { t!("Çalışmayan sabit uygulamalar solda") },
             Some(t!("Sabitlenmiş ama açık olmayan uygulamalar sol adada başlatıcı olarak durur; ortadaki adada yalnızca çalışan uygulamalar olur.")),
             Control::Switch(|s| s.dock_pins_left, |s, v| s.dock_pins_left = v),
         ),
@@ -489,7 +489,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             dock,
             L::PanelLeft,
             t!("Uygulamalar solda"),
-            Some(t!("Alttaki Dock'ta uygulamalar ekranın ortası yerine Başlat ve aramanın hemen yanında durur, Windows 10'daki gibi. Dock sağ kenardayken etkisi yoktur.")),
+            Some(t!("Alttaki Dock'ta uygulamalar ekranın ortası yerine Başlat ve aramanın hemen yanında durur, Windows 10'daki gibi. Dock yan kenardayken etkisi yoktur.")),
             Control::Switch(|s| s.dock_apps_left, |s, v| s.dock_apps_left = v),
         ),
         e(
@@ -499,7 +499,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             dock,
             L::PanelLeft,
             t!("Başlat ve arama ortada"),
-            Some(t!("Alttaki Dock'ta Başlat ve arama ekranın solu yerine uygulamaların hemen önünde durur ve ikisi birlikte ortalanır, Windows 11'deki gibi. Dock sağ kenardayken ya da uygulamalar soldayken etkisi yoktur.")),
+            Some(t!("Alttaki Dock'ta Başlat ve arama ekranın solu yerine uygulamaların hemen önünde durur ve ikisi birlikte ortalanır, Windows 11'deki gibi. Dock yan kenardayken ya da uygulamalar soldayken etkisi yoktur.")),
             Control::Switch(|s| s.dock_left_centre, |s, v| s.dock_left_centre = v),
         ),
         e(
@@ -1271,7 +1271,7 @@ fn row(p: &Palette, s: &Settings, e: &Entry, slider: Option<AnyElement>, shell_h
     // (the card notes its title and description for the Settings search, usable or not)
     let body = card_body(p, e.icon, e.title.into(), desc.map(Into::into), Some(control));
     // (the opacity is the card's own: it reaches the icon, the texts and the control)
-    let body = if state == RowState::Inert { body.opacity(0.55) } else { body };
+    let body = if state == RowState::Inert { body.opacity(crate::theme::DISABLED) } else { body };
     shell(p)
         .child(body)
         // (tokume_, Discord 2026-12-07: switched on to make a 4K screen's dock bigger, which is the size slider's job)
@@ -1343,6 +1343,17 @@ fn apps_where_choices() -> Vec<(DockAppsWhere, String)> {
 fn search_choices() -> Vec<(crate::settings::DockSearch, String)> {
     use crate::settings::DockSearch;
     vec![(DockSearch::Field, t!("Arama kutusu").into()), (DockSearch::Icon, t!("Yalnızca simge").into()), (DockSearch::Hidden, t!("Gizle").into())]
+}
+
+const POSITIONS: [DockPosition; 3] = [DockPosition::Bottom, DockPosition::Left, DockPosition::Right];
+
+fn position_choices() -> Vec<(u8, String)> {
+    let name = |p| match p {
+        DockPosition::Bottom => t!("Altta"),
+        DockPosition::Left => t!("Solda"),
+        DockPosition::Right => t!("Sağda"),
+    };
+    POSITIONS.into_iter().map(|p| (p as u8, name(p).into())).collect()
 }
 
 /// In tenths of a second (`Settings::dock_autohide_delay`).
@@ -1926,7 +1937,9 @@ mod tests {
             }
             for sec in Section::ALL {
                 assert!(has(sec.title()), "{sec:?}");
-                assert!(has(sec.title_at(crate::settings::DockPosition::Right)), "{sec:?}");
+                for position in [crate::settings::DockPosition::Left, crate::settings::DockPosition::Right] {
+                    assert!(has(sec.title_at(position)), "{sec:?}");
+                }
             }
             for text in [intro(), Needs::DockOn.reason()] {
                 assert!(has(text), "{text}");

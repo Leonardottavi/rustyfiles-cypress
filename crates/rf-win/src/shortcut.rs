@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD;
 use windows::core::{Interface, PCWSTR};
 
 use crate::shell::ensure_com;
-use crate::wide::{from_wide, wide};
+use crate::wide::{from_wide, path_from_wide, until_nul, wide};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShortcutInfo {
@@ -22,7 +22,8 @@ pub struct ShortcutInfo {
     pub icon_index: i32,
 }
 
-/// Reads a `.lnk` file.
+/// Reads a `.lnk` file. The target and the folder come as they are stored, valid Unicode or not; arguments that are not are an error,
+/// because no text made of them is what the shortcut says.
 pub fn resolve(path: &Path) -> anyhow::Result<ShortcutInfo> {
     ensure_com();
     unsafe {
@@ -35,19 +36,19 @@ pub fn resolve(path: &Path) -> anyhow::Result<ShortcutInfo> {
         let mut fd = WIN32_FIND_DATAW::default();
         // SLGP_RAWPATH (0x4) keeps %env% variables unexpanded; we want the expanded one (flags 0).
         let _ = link.GetPath(&mut buf, &mut fd, 0);
-        let target = from_wide(&buf);
+        let target = path_from_wide(&buf);
         buf.fill(0);
         let _ = link.GetArguments(&mut buf);
-        let args = from_wide(&buf);
+        let args = String::from_utf16(until_nul(&buf)).map_err(|_| anyhow::anyhow!("the shortcut's arguments are not valid Unicode"))?;
         buf.fill(0);
         let _ = link.GetWorkingDirectory(&mut buf);
-        let working_dir = from_wide(&buf);
+        let working_dir = path_from_wide(&buf);
         buf.fill(0);
         let mut icon_index = 0i32;
         let _ = link.GetIconLocation(&mut buf, &mut icon_index);
         let icon = from_wide(&buf);
 
-        Ok(ShortcutInfo { target: target.into(), args, working_dir: working_dir.into(), icon, icon_index })
+        Ok(ShortcutInfo { target, args, working_dir, icon, icon_index })
     }
 }
 
@@ -318,6 +319,29 @@ mod tests {
         assert!(same(&info.target, &target), "{:?} vs {:?}", info.target, target);
         assert!(info.args.is_empty());
         assert!(same(&info.working_dir, &dir), "{:?} vs {:?}", info.working_dir, dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A name with half a surrogate pair was read as one with U+FFFD, so a file of that other name lying beside it was started instead.
+    #[test]
+    fn a_target_that_is_not_valid_unicode_is_not_taken_for_another_file() {
+        use std::os::windows::ffi::OsStringExt as _;
+        let odd = |name: &str| std::ffi::OsString::from_wide(&name.encode_utf16().map(|c| if c == u16::from(b'?') { 0xd800 } else { c }).collect::<Vec<_>>());
+        let dir = std::env::temp_dir().join(format!("rf-lnk-unicode-{}", std::process::id()));
+        let folder = dir.join(odd("d?"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let target = folder.join(odd("a?.bat"));
+        std::fs::write(&target, b"x").unwrap();
+        let lnk = dir.join("a.lnk");
+        create(&lnk, &target).unwrap();
+        let info = resolve(&lnk).unwrap();
+        assert_eq!((info.target.file_name(), info.working_dir.file_name()), (target.file_name(), folder.file_name()));
+        let (link, file) = load_link(&lnk).unwrap();
+        unsafe {
+            link.SetArguments(PCWSTR(wide(odd("--out a?")).as_ptr())).unwrap();
+            file.Save(PCWSTR(wide(&lnk).as_ptr()), true).unwrap();
+        }
+        assert!(resolve(&lnk).is_err(), "the arguments cannot be given as they are");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

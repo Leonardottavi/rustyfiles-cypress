@@ -767,47 +767,6 @@ pub fn nav_key(key: &str, shift: bool, ctrl: bool, alt: bool) -> Option<NavKey> 
     })
 }
 
-/// What a key does in the strip. The cursor walks the `visible` cells and then the chevron (if there is one).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StripOutcome {
-    Stay,
-    /// The cursor moved to this stop.
-    Moved(usize),
-    /// A click on the icon in this cell, from the keyboard.
-    Click(ClickKind, usize),
-    /// The chevron was activated: the overflow panel opens or closes.
-    ToggleOverflow,
-    /// The keyboard leaves the strip (Escape, Tab past either end).
-    Leave,
-}
-
-/// The number of stops: the cells and the chevron.
-pub fn stops(visible: usize, chevron: bool) -> usize {
-    visible + usize::from(chevron)
-}
-
-pub fn strip_nav(key: NavKey, cursor: usize, visible: usize, chevron: bool) -> StripOutcome {
-    let n = stops(visible, chevron);
-    if n == 0 {
-        return if key == NavKey::Escape || key == NavKey::Tab || key == NavKey::ShiftTab { StripOutcome::Leave } else { StripOutcome::Stay };
-    }
-    let cursor = cursor.min(n - 1);
-    let on_icon = cursor < visible;
-    match key {
-        NavKey::Left if cursor > 0 => StripOutcome::Moved(cursor - 1),
-        NavKey::Right if cursor + 1 < n => StripOutcome::Moved(cursor + 1),
-        NavKey::Home if cursor > 0 => StripOutcome::Moved(0),
-        NavKey::End if cursor + 1 < n => StripOutcome::Moved(n - 1),
-        NavKey::Tab if cursor + 1 < n => StripOutcome::Moved(cursor + 1),
-        NavKey::ShiftTab if cursor > 0 => StripOutcome::Moved(cursor - 1),
-        NavKey::Tab | NavKey::ShiftTab | NavKey::Escape => StripOutcome::Leave,
-        NavKey::Activate if on_icon => StripOutcome::Click(ClickKind::KeySelect, cursor),
-        NavKey::Menu if on_icon => StripOutcome::Click(ClickKind::KeyContext, cursor),
-        NavKey::Activate | NavKey::Menu => StripOutcome::ToggleOverflow,
-        _ => StripOutcome::Stay,
-    }
-}
-
 /// What a key does in the overflow panel (a grid of `count` cells in `cols` columns). The cursor starts on nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GridOutcome {
@@ -866,17 +825,28 @@ pub fn rgba_to_bgra(rgba: &[u8]) -> Vec<u8> {
 
 /// Asks for the foreground for the island's window so that it gets the keys (an island is never activated by a click, but Windows
 /// allows a program to bring a no-activate window forward when it has just had input). Unlike the panels' `bring_to_front_quietly` it
-/// does nothing else if Windows says no: that function's last resort takes the window out of the topmost layer, which an island must
-/// never leave. Returns whether the window has the foreground now.
+/// never touches the window's place among the topmost ones, which an island must not leave. The chord that asks for it (Win+T) was
+/// swallowed by the keyboard hook, so for Windows the last input was the other program's: when the plain request is refused, this
+/// thread shares the input state of the window in front for a moment, which lets it through. Returns whether the window has the
+/// foreground now.
 pub fn take_keyboard(hwnd: isize) -> bool {
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow};
     if hwnd == 0 {
         return false;
     }
     let h = HWND(hwnd as *mut _);
     unsafe {
-        let _ = SetForegroundWindow(h);
+        if SetForegroundWindow(h).as_bool() && GetForegroundWindow() == h {
+            return true;
+        }
+        let theirs = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        let mine = GetCurrentThreadId();
+        if theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true).as_bool() {
+            let _ = SetForegroundWindow(h);
+            let _ = AttachThreadInput(mine, theirs, false);
+        }
         GetForegroundWindow() == h
     }
 }
@@ -1357,48 +1327,6 @@ mod tests {
         // Control and Alt are not ours
         assert_eq!(nav_key("left", false, true, false), None);
         assert_eq!(nav_key("enter", false, false, true), None);
-    }
-
-    #[test]
-    fn the_cursor_walks_the_cells_and_the_chevron() {
-        // 3 cells and a chevron: stops 0..=3
-        assert_eq!(stops(3, true), 4);
-        assert_eq!(strip_nav(NavKey::Right, 0, 3, true), StripOutcome::Moved(1));
-        assert_eq!(strip_nav(NavKey::Right, 2, 3, true), StripOutcome::Moved(3), "onto the chevron");
-        assert_eq!(strip_nav(NavKey::Right, 3, 3, true), StripOutcome::Stay, "no wrap");
-        assert_eq!(strip_nav(NavKey::Left, 0, 3, true), StripOutcome::Stay);
-        assert_eq!(strip_nav(NavKey::Left, 3, 3, true), StripOutcome::Moved(2));
-        assert_eq!(strip_nav(NavKey::Home, 2, 3, true), StripOutcome::Moved(0));
-        assert_eq!(strip_nav(NavKey::End, 0, 3, true), StripOutcome::Moved(3));
-        assert_eq!(strip_nav(NavKey::Home, 0, 3, true), StripOutcome::Stay);
-    }
-
-    #[test]
-    fn tab_walks_on_and_leaves_at_either_end() {
-        assert_eq!(strip_nav(NavKey::Tab, 0, 3, true), StripOutcome::Moved(1));
-        assert_eq!(strip_nav(NavKey::Tab, 3, 3, true), StripOutcome::Leave);
-        assert_eq!(strip_nav(NavKey::ShiftTab, 2, 3, true), StripOutcome::Moved(1));
-        assert_eq!(strip_nav(NavKey::ShiftTab, 0, 3, true), StripOutcome::Leave);
-        assert_eq!(strip_nav(NavKey::Escape, 1, 3, true), StripOutcome::Leave);
-    }
-
-    #[test]
-    fn enter_is_a_left_click_and_the_menu_key_a_right_click_on_an_icon_and_either_opens_the_panel_on_the_chevron() {
-        assert_eq!(strip_nav(NavKey::Activate, 1, 3, true), StripOutcome::Click(ClickKind::KeySelect, 1));
-        assert_eq!(strip_nav(NavKey::Menu, 2, 3, true), StripOutcome::Click(ClickKind::KeyContext, 2));
-        assert_eq!(strip_nav(NavKey::Activate, 3, 3, true), StripOutcome::ToggleOverflow);
-        assert_eq!(strip_nav(NavKey::Menu, 3, 3, true), StripOutcome::ToggleOverflow);
-        // a cursor left past the end by a strip that shrank is pulled in
-        assert_eq!(strip_nav(NavKey::Activate, 9, 3, true), StripOutcome::ToggleOverflow);
-    }
-
-    #[test]
-    fn an_empty_strip_has_nothing_to_walk() {
-        assert_eq!(strip_nav(NavKey::Right, 0, 0, false), StripOutcome::Stay);
-        assert_eq!(strip_nav(NavKey::Activate, 0, 0, false), StripOutcome::Stay);
-        assert_eq!(strip_nav(NavKey::Escape, 0, 0, false), StripOutcome::Leave);
-        // only the chevron
-        assert_eq!(strip_nav(NavKey::Activate, 0, 0, true), StripOutcome::ToggleOverflow);
     }
 
     #[test]

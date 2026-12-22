@@ -115,6 +115,8 @@ const CODE_COMBO_CONTROL_CENTRE: u32 = 24;
 const CODE_COMBO_NOTIFICATIONS: u32 = 25;
 /// Ctrl+Shift+Esc: the task manager (below the chord codes, which start at 0x20).
 const CODE_TASK_MANAGER: u32 = 26;
+/// Win+T: the keyboard goes to the dock.
+const CODE_COMBO_DOCK: u32 = 27;
 
 fn effect_code(e: Effect) -> u32 {
     match e {
@@ -166,6 +168,7 @@ impl Posted {
             Posted::WinCombo(Combo::TaskView) => CODE_COMBO_TASK_VIEW,
             Posted::WinCombo(Combo::ControlCentre) => CODE_COMBO_CONTROL_CENTRE,
             Posted::WinCombo(Combo::Notifications) => CODE_COMBO_NOTIFICATIONS,
+            Posted::WinCombo(Combo::Dock) => CODE_COMBO_DOCK,
             Posted::ClipKey(k) => CODE_CLIP + k.index() as u32,
             Posted::TaskManager => CODE_TASK_MANAGER,
             Posted::Chord { effect, seq } => (u32::from(seq) << 16) | (CODE_CHORD + effect_code(effect)),
@@ -190,6 +193,7 @@ impl Posted {
             CODE_COMBO_TASK_VIEW => Some(Posted::WinCombo(Combo::TaskView)),
             CODE_COMBO_CONTROL_CENTRE => Some(Posted::WinCombo(Combo::ControlCentre)),
             CODE_COMBO_NOTIFICATIONS => Some(Posted::WinCombo(Combo::Notifications)),
+            CODE_COMBO_DOCK => Some(Posted::WinCombo(Combo::Dock)),
             CODE_TASK_MANAGER => Some(Posted::TaskManager),
             c @ CODE_COMBO_APP..=14 => Some(Posted::WinCombo(Combo::App((c - CODE_COMBO_APP) as u8))),
             c @ CODE_CLIP..=0x48 => Some(Posted::ClipKey(ClipKey::ALL[(c - CODE_CLIP) as usize])),

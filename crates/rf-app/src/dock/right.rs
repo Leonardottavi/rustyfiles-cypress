@@ -35,6 +35,7 @@ use rf_win::dock::tray_strip::{self as ts, PointerButton, Press, Step};
 
 use super::backdrop::IslandGlass;
 use super::host::{Kind, MonId};
+use super::keys::{self, Stop};
 use super::look::Palette;
 use super::plan;
 
@@ -52,9 +53,6 @@ pub struct RightIsland {
     reported: f32,
     /// What the tray strip adds to the island's width (logical px; 0 without one).
     tray_extra: f32,
-    /// The keys, once the keyboard is in the tray strip (`tray_strip::focus_strip`). Made when the island first draws a strip: without
-    /// one the island tracks no focus at all, so it behaves as it did before the strip existed.
-    focus: Option<FocusHandle>,
     /// The drives have been read once: the first reading also tells the host the island's width with its own buttons.
     drives_read: bool,
     /// One of the island's own buttons is held, or dragged to another place.
@@ -160,7 +158,7 @@ impl RightIsland {
             })
             .detach();
         }
-        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, focus: None, drives_read: false, status_press: None, lang: Default::default(), vol_rest: 0.0, tip_on: None, ime_icons: Default::default() };
+        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, drives_read: false, status_press: None, lang: Default::default(), vol_rest: 0.0, tip_on: None, ime_icons: Default::default() };
         cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
         island.start_clock(cx);
         island
@@ -333,7 +331,7 @@ impl RightIsland {
     /// Where the pointer at `cursor` would put a dragged button: `None` when it is away from the island (more than the island's
     /// height above or below it, or more than a button beside it).
     fn status_target(&self, cursor: (i32, i32), cx: &App) -> Option<usize> {
-        let cursor = if super::host::vertical(cx) { (cursor.1, cursor.0) } else { cursor };
+        let cursor = rf_win::dock::layout::edge_point(cursor, super::host::dock_edge(cx));
         let (first, step, button, glass) = self.status_geo(cx)?;
         let near = cursor.1 >= glass.top - glass.height() && cursor.1 < glass.bottom + glass.height() && cursor.0 >= glass.left - step && cursor.0 < glass.right + step;
         near.then(|| status_order::drop_index(self.status_buttons(cx).len(), first, step, button, cursor.0))
@@ -341,7 +339,7 @@ impl RightIsland {
 
     /// Whether the pointer at `cursor` is on this button.
     fn status_hit(&self, which: Status, cursor: (i32, i32), cx: &App) -> bool {
-        let cursor = if super::host::vertical(cx) { (cursor.1, cursor.0) } else { cursor };
+        let cursor = rf_win::dock::layout::edge_point(cursor, super::host::dock_edge(cx));
         let Some((first, step, button, glass)) = self.status_geo(cx) else { return false };
         let Some(i) = self.status_buttons(cx).iter().position(|s| *s == which) else { return false };
         rf_win::dock::layout::Rect::from_xywh(first + i as i32 * step, glass.top + (glass.height() - button) / 2, button, button).contains(cursor.0, cursor.1)
@@ -398,7 +396,7 @@ impl RightIsland {
                     }
                 } else if self.status_hit(sp.which, cursor, cx) {
                     if sp.which == Status::Language {
-                        self.open_methods_menu(cx);
+                        self.open_methods_menu(cursor.0 as f32, false, cx);
                     } else if sp.which == Status::ImeMode {
                         self.toggle_ime(cx);
                     } else {
@@ -495,9 +493,19 @@ impl RightIsland {
             spot
         };
         let Some((x, _)) = geo::cursor() else { return };
+        self.open_menu(spot, x as f32, false, cx);
+    }
+
+    /// What the island's menu for `spot` is opened with (`by_key`: `anchor_x` is the item the keyboard was on, not the pointer).
+    fn menu_request(&self, spot: super::island_menu::Spot, anchor_x: f32, by_key: bool, cx: &App) -> super::island_menu::MenuRequest {
         let offered = if self.mon.is_home() { super::island_menu::offered(self.lang.shown(), super::sysstate::has_battery(cx)) } else { Vec::new() };
         let tray = self.mon.is_home() && super::tray_strip::shape(cx).is_some();
-        let req = super::island_menu::MenuRequest { kind: Kind::Right, spot, mon: self.mon, offered, tray, anchor_x: x as f32, glass: self.glass.clone(), ime: None };
+        super::island_menu::MenuRequest { kind: Kind::Right, spot, mon: self.mon, offered, tray, anchor_x, by_key, glass: self.glass.clone(), ime: None }
+    }
+
+    /// Opens the island's menu for `spot`.
+    fn open_menu(&mut self, spot: super::island_menu::Spot, anchor_x: f32, by_key: bool, cx: &mut Context<Self>) {
+        let req = self.menu_request(spot, anchor_x, by_key, cx);
         // The IME's mode: its menu has the IME's modes and settings first, as Windows' own does. The window that types and its mode
         // are read now, before the menu takes the keyboard; the IME is asked with a short time limit and the registry is read, so on a
         // worker, and the menu opens after.
@@ -529,12 +537,8 @@ impl RightIsland {
     /// them on a click on its button (`rf_win::inputlang::methods_of`: each keyboard layout, and each IME in its language's place).
     /// Read on a worker (registry reads and the window in front's threads), and the menu opens after. The list is read again here,
     /// not the one the reading of the indicator keeps, so an IME just added is in it.
-    fn open_methods_menu(&mut self, cx: &mut Context<Self>) {
-        let Some((x, _)) = geo::cursor() else { return };
-        let spot = super::island_menu::Spot::Status(Status::Language);
-        let offered = if self.mon.is_home() { super::island_menu::offered(self.lang.shown(), super::sysstate::has_battery(cx)) } else { Vec::new() };
-        let tray = self.mon.is_home() && super::tray_strip::shape(cx).is_some();
-        let req = super::island_menu::MenuRequest { kind: Kind::Right, spot, mon: self.mon, offered, tray, anchor_x: x as f32, glass: self.glass.clone(), ime: None };
+    fn open_methods_menu(&mut self, anchor_x: f32, by_key: bool, cx: &mut Context<Self>) {
+        let req = self.menu_request(super::island_menu::Spot::Status(Status::Language), anchor_x, by_key, cx);
         cx.spawn(async move |_, cx| {
             let ime = cx
                 .background_executor()
@@ -578,8 +582,8 @@ impl RightIsland {
         let k = super::host::side_size_on(self.mon, cx);
         let [ml, mt, ..] = super::host::insets_on(self.mon, Kind::Right, cx).margins;
         let point = ((f32::from(at.x) - ml) / k, (f32::from(at.y) - mt) / k);
-        let point = if super::host::vertical(cx) { (point.1, point.0) } else { point };
         let (width, height) = (self.wanted_width(cx), super::host::side_height_on(self.mon, cx));
+        let point = super::host::side_point(self.mon, point, cx);
         let controls = self.controls(cx);
         if super::empty::side_is_empty(width, height, &controls, point) {
             return Some(Spot::Glass);
@@ -634,9 +638,39 @@ impl RightIsland {
         super::tray_tip::hover(anchor, cx);
     }
 
+    /// What one of the island's own controls says of itself: its tip, and its name for assistive technology.
+    fn own_name(&self, which: OwnTip, cx: &App) -> String {
+        match which {
+            // (the battery says its level and what it is doing, as Windows' own does)
+            OwnTip::Status(Status::Battery) => super::sysstate::battery_tip(cx),
+            // (the volume says its level, as Windows' own symbol does: issue 147, "the Volume % when changing the volume")
+            OwnTip::Status(Status::Volume) => volume_tip(rf_win::sysstatus::audio::snapshot().filter(|a| a.available).map(|a| (a.volume, a.muted))),
+            // (the IME's mode by its name, as Windows' own symbol says it; the symbol itself for an IME whose modes have no name here)
+            OwnTip::Status(Status::ImeMode) if self.ime_off() => crate::t!("IME devre dışı").to_string(),
+            OwnTip::Status(Status::ImeMode) => self.lang.mode.map_or_else(|| self.lang.ime.clone(), |m| super::island_menu::mode_name(m).to_string()),
+            // (the input language with an IME: the IME in use by its name, when it can be told)
+            OwnTip::Status(s @ Status::Language) if self.lang.ime_layout => self.lang.tool.as_ref().map_or_else(|| super::status_card::name(s).to_string(), |t| t.name.clone()),
+            OwnTip::Status(s) => super::status_card::name(s).to_string(),
+            OwnTip::Clock => rf_win::dock::clock::long_date().unwrap_or_else(|| self.lines.date.clone()),
+            OwnTip::Bell => crate::t!("Bildirimler").to_string(),
+            OwnTip::ShowDesktop => crate::t!("Masaüstünü göster").to_string(),
+        }
+    }
+
+    /// The island's items for the keyboard walk, in the order they are drawn.
+    pub(super) fn key_stops(&self, cx: &App) -> Vec<Stop> {
+        let home = self.mon.is_home();
+        let mut stops = if home { super::tray_strip::key_stops(cx) } else { Vec::new() };
+        stops.extend(self.status_buttons(cx).into_iter().map(Stop::Status));
+        stops.push(Stop::Clock);
+        stops.extend(self.content.bell.then_some(Stop::Bell));
+        stops.extend((home && show_desktop_on(cx)).then_some(Stop::ShowDesktop));
+        stops
+    }
+
     /// Where one of the island's own controls is on the screen (device px), with its tip's text.
     fn own_anchor(&self, which: OwnTip, cx: &App) -> Option<super::tray_tip::Anchor> {
-        let glass = rf_win::dock::layout::edge_axes(super::host::current_glass_rect_on(self.mon, Kind::Right, cx)?, super::host::dock_edge(cx));
+        let glass = super::host::current_glass_rect_on(self.mon, Kind::Right, cx)?;
         let unit = super::host::side_unit_on(self.mon, cx)?;
         let clock_w = if super::host::vertical(cx) { self.vertical_clock_h(cx) } else { plan::clock_width(&self.lines) };
         let (controls, first_button) = if self.mon.is_home() {
@@ -648,26 +682,11 @@ impl RightIsland {
         };
         let buttons = self.status_buttons(cx);
         let clock_ix = if self.mon.is_home() { first_button + buttons.len() } else { 0 };
-        let (ix, text) = match which {
-            OwnTip::Status(s) => (
-                first_button + buttons.iter().position(|b| *b == s)?,
-                // (the battery says its level and what it is doing, as Windows' own does)
-                match s {
-                    Status::Battery => super::sysstate::battery_tip(cx),
-                    // (the volume says its level, as Windows' own symbol does: issue 147, "the Volume % when changing the volume")
-                    Status::Volume => volume_tip(rf_win::sysstatus::audio::snapshot().filter(|a| a.available).map(|a| (a.volume, a.muted))),
-                    // (the IME's mode by its name, as Windows' own symbol says it; the symbol itself for an IME whose modes have no
-                    // name here)
-                    Status::ImeMode if self.ime_off() => crate::t!("IME devre dışı").to_string(),
-                    Status::ImeMode => self.lang.mode.map_or_else(|| self.lang.ime.clone(), |m| super::island_menu::mode_name(m).to_string()),
-                    // (the input language with an IME: the IME in use by its name, when it can be told)
-                    Status::Language if self.lang.ime_layout => self.lang.tool.as_ref().map_or_else(|| super::status_card::name(s).to_string(), |t| t.name.clone()),
-                    _ => super::status_card::name(s).to_string(),
-                },
-            ),
-            OwnTip::Clock => (clock_ix, rf_win::dock::clock::long_date().unwrap_or_else(|| self.lines.date.clone())),
-            OwnTip::Bell => (clock_ix + 1, crate::t!("Bildirimler").to_string()),
-            OwnTip::ShowDesktop => (clock_ix + 2, crate::t!("Masaüstünü göster").to_string()),
+        let ix = match which {
+            OwnTip::Status(s) => first_button + buttons.iter().position(|b| *b == s)?,
+            OwnTip::Clock => clock_ix,
+            OwnTip::Bell => clock_ix + 1,
+            OwnTip::ShowDesktop => clock_ix + 2,
         };
         let b = match (which, controls.get(ix).copied()) {
             (_, Some(b)) => b,
@@ -682,18 +701,43 @@ impl RightIsland {
         let edge = super::host::dock_edge(cx);
         let logical = rf_win::dock::layout::edge_axes(glass, edge);
         let down = (super::host::side_height_on(self.mon, cx) - rf_win::dock::layout::SIDE_HEIGHT) / 2.0;
-        let rect = rf_win::dock::layout::edge_axes(rf_win::dock::layout::Rect::from_xywh(logical.left + d(b[0]), logical.top + d(b[1] + if super::host::vertical(cx) { down } else { 0.0 }), d(b[2]), d(b[3])), edge);
-        Some(super::tray_tip::Anchor { key: which.key(), text, rect, clear_top: glass.top.min(rect.top) })
+        let rect = rf_win::dock::layout::from_edge_axes(rf_win::dock::layout::Rect::from_xywh(logical.left + d(b[0]), logical.top + d(b[1] + if super::host::vertical(cx) { down } else { 0.0 }), d(b[2]), d(b[3])), edge);
+        Some(super::tray_tip::Anchor { key: which.key(), text: self.own_name(which, cx), rect, clear_top: glass.top.min(rect.top) })
     }
 
     /// The island's glass (the tray strip's tips take its tone).
     pub fn island_glass(&self) -> Rc<RefCell<IslandGlass>> {
         self.glass.clone()
     }
+}
 
-    /// The focus the island's keys go to while the keyboard is in the tray strip.
-    pub fn focus_handle(&self) -> Option<FocusHandle> {
-        self.focus.clone()
+/// Enter (`menu`: the Menu key) on an item of the island, once the user's window has the keyboard back (`keys.rs`): what a click or a
+/// right click on it does.
+pub(super) fn key_press(mon: MonId, on: &Stop, menu: bool, cx: &mut App) {
+    use super::island_menu::Spot;
+    let Some(island) = super::host::right_island_on(mon, cx) else { return };
+    let (which, spot) = match on {
+        Stop::Tray(key) => return super::tray_strip::click_by_key(*key, menu, cx),
+        Stop::Chevron => return super::panel::toggle_overflow(cx),
+        Stop::Status(s) => (OwnTip::Status(*s), Spot::Status(*s)),
+        Stop::Clock => (OwnTip::Clock, Spot::Clock),
+        Stop::Bell => (OwnTip::Bell, Spot::Bell),
+        Stop::ShowDesktop => (OwnTip::ShowDesktop, Spot::Glass),
+        _ => return,
+    };
+    if menu && spot == Spot::Status(Status::Volume) && !volume_right_click_opens_menu(cx) {
+        return open_output_devices(cx);
+    }
+    let Some(r) = island.read(cx).own_anchor(which, cx).map(|a| a.rect) else { return };
+    let x = if super::host::vertical(cx) { (r.top + r.bottom) as f32 } else { (r.left + r.right) as f32 } / 2.0;
+    match which {
+        _ if menu => island.update(cx, |me, cx| me.open_menu(spot, x, true, cx)),
+        OwnTip::Status(Status::Language) => island.update(cx, |me, cx| me.open_methods_menu(x, true, cx)),
+        OwnTip::Status(Status::ImeMode) => island.update(cx, |me, cx| me.toggle_ime(cx)),
+        OwnTip::Status(s) => run_status(s, cx),
+        OwnTip::Clock => open_calendar(mon, cx),
+        OwnTip::Bell => open_notifications(mon, cx),
+        OwnTip::ShowDesktop => crate::shell::keylayer::toggle_show_desktop(),
     }
 }
 
@@ -1135,6 +1179,8 @@ impl Render for RightIsland {
         }
         let (mon, home) = (self.mon, self.mon.is_home());
         let vertical = super::host::vertical(cx);
+        // the item the keyboard is on, if it is in this island (`keys.rs`)
+        let on = keys::here(mon, cx);
 
         // the bell's badge: the count of notifications, while there are any (issue 1953)
         let badge = super::notif_state::badge(cx);
@@ -1165,6 +1211,7 @@ impl Render for RightIsland {
         };
         let clock = v_flex()
             .id("dock-clock")
+            .relative()
             // (the gap after the separator that follows the buttons; without buttons there is no separator)
             .when(!vertical, |d| d.ml(px(if buttons.is_empty() { 0.0 } else { plan::RIGHT_SEP_GAP } * k)).w(px(plan::clock_width(&self.lines) * k)))
             .when(vertical, |d| d.mt(px(if buttons.is_empty() { 0.0 } else { plan::RIGHT_SEP_GAP } * k)).w_full())
@@ -1186,6 +1233,7 @@ impl Render for RightIsland {
             .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
             .on_click(move |_, _, cx| open_calendar(mon, cx));
+        let clock = keys::item(clock, format!("{}, {}", self.lines.time, self.own_name(OwnTip::Clock, cx)), on == Some(Stop::Clock), px(8. * k), cx);
 
         // The island's own buttons with a gap between two of them. One that is being dragged is faint, and a thin mark in the accent
         // colour stands where it would land (as in the tray strip beside them).
@@ -1206,8 +1254,9 @@ impl Render for RightIsland {
                     Status::Volume => icon_button("dock-volume", volume_icon, pal, k).into_any_element(),
                     Status::Battery => battery_button(cx, pal, k),
                 };
-                row = row.child(
+                row = row.child(keys::item(
                     div()
+                        .relative()
                         .when(!vertical, |d| d.ml(px(if i == 0 { 0.0 } else { plan::RIGHT_GAP } * k))).when(vertical, |d| d.mt(px(if i == 0 { 0.0 } else { plan::RIGHT_GAP } * k)))
                         .when(dragged.is_some_and(|(w, _)| w == which), |d| d.opacity(0.35))
                         .id(("dock-status", i))
@@ -1228,7 +1277,11 @@ impl Render for RightIsland {
                         // the wheel over it: the system's volume, as over Windows' own symbol (issue 136)
                         .when(which == Status::Volume, |d| d.on_scroll(cx.listener(|me, ev: &ScrollEvent, _, cx| me.volume_scrolled(ev, cx))))
                         .child(button),
-                );
+                    self.own_name(OwnTip::Status(which), cx),
+                    on == Some(Stop::Status(which)),
+                    px(8. * k),
+                    cx,
+                ));
             }
             if let Some((which, Some(insert))) = dragged
                 && let Some(at) = buttons.iter().position(|b| *b == which)
@@ -1244,12 +1297,10 @@ impl Render for RightIsland {
         // the other programs' tray icons, with a thin separator after them (nothing at all without a tray source); the primary monitor's
         let tray = if home { super::tray_strip::strip_element(pal, cx) } else { None };
 
-        // (keys are listened to, and focus tracked, only while a strip is drawn)
-        let focus = tray.is_some().then(|| self.focus.get_or_insert_with(|| cx.focus_handle()).clone());
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (grown.is_none() && crate::seasonal::on_dock(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx))
             .then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
-        super::host::island_box(pal, fallback, k)
+        keys::root(super::host::island_box(pal, fallback, k), mon, cx)
             .children(snow)
             // a right click: the island's menu for what is under the pointer (`island_menu`; Shift+Right-click always opens the full
             // glass menu; the controls are told from the glass by their boxes, `empty.rs::right_controls`, which mirror the row below
@@ -1257,13 +1308,6 @@ impl Render for RightIsland {
             .on_mouse_up(MouseButton::Right, cx.listener(|me, ev: &MouseUpEvent, _, cx| me.right_click(ev.position, ev.modifiers.shift, cx)))
             // a double click there: the desktop (`left_down`)
             .on_mouse_down(MouseButton::Left, cx.listener(|me, ev: &MouseDownEvent, _, cx| me.left_down(ev.position, ev.click_count, cx)))
-            .when_some(focus, |d, focus| {
-                d.track_focus(&focus).on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
-                    if super::tray_strip::key_down(ev, cx) {
-                        cx.stop_propagation();
-                    }
-                }))
-            })
             .child(
             h_flex()
                 .size_full()
@@ -1277,26 +1321,36 @@ impl Render for RightIsland {
                 })
                 .child(clock)
                 .when(self.content.bell, |d| {
-                    d.child(
+                    d.child(keys::item(
                         div()
                             .id("dock-bell-tip")
+                            .relative()
                             .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k))).when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)))
                             .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Bell, *on, cx)))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
                             .child(bell_button(pal, badge, k, move |cx| open_notifications(mon, cx))),
-                    )
+                        self.own_name(OwnTip::Bell, cx),
+                        on == Some(Stop::Bell),
+                        px(8. * k),
+                        cx,
+                    ))
                 })
                 .when(home && show_desktop_on(cx), |d| {
-                    d.child(
+                    d.child(keys::item(
                         div()
                             .id("dock-show-desktop-tip")
+                            .relative()
                             .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::ShowDesktop, *on, cx)))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                 super::tray_tip::press(cx);
                                 cx.stop_propagation();
                             })
                             .child(show_desktop_strip(pal, k, vertical)),
-                    )
+                        self.own_name(OwnTip::ShowDesktop, cx),
+                        on == Some(Stop::ShowDesktop),
+                        px(3. * k),
+                        cx,
+                    ))
                 }),
         )
     }

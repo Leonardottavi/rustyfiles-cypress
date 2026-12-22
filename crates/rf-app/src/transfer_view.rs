@@ -252,8 +252,16 @@ fn icon_button(id: impl Into<ElementId>, p: &Palette, icon: L, tip: &'static str
 }
 
 fn text_button(id: impl Into<ElementId>, p: &Palette, label: impl Into<SharedString>, primary: bool, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+    let label = label.into();
+    named_button(id, p, label.clone(), label, primary, on_click)
+}
+
+/// [`text_button`] with a `name` of its own for screen readers, where the label does not say what it is about.
+fn named_button(id: impl Into<ElementId>, p: &Palette, label: SharedString, name: SharedString, primary: bool, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(name)
         .h(px(22.))
         .px_2()
         .flex_shrink_0()
@@ -262,9 +270,9 @@ fn text_button(id: impl Into<ElementId>, p: &Palette, label: impl Into<SharedStr
         .rounded(theme::RADIUS_SM)
         .text_xs()
         .cursor_pointer()
-        .when(primary, |d| d.bg(p.accent).text_color(p.accent_text).hover(|s| s.opacity(0.9)))
+        .when(primary, |d| d.bg(p.accent).text_color(p.accent_text).hover(|s| p.dialog_primary_hover(s)).active(|s| s.bg(p.dialog_colored_button(p.accent, true))))
         .when(!primary, |d| d.text_color(p.text).border_1().border_color(p.border).hover(|s| s.bg(p.hover)).active(|s| s.bg(p.pressed)))
-        .child(label.into())
+        .child(label)
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             on_click(window, cx)
@@ -473,7 +481,7 @@ pub(crate) fn strip(ops: &Entity<Ops>, p: &Palette, avail: f32, cx: &App) -> Opt
             .text_color(p.accent_text)
             .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
-            .hover(|s| s.opacity(0.9))
+            .hover(|s| p.dialog_primary_hover(s)).active(|s| s.bg(p.dialog_colored_button(p.accent, true)))
             .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Durum Merkezi")).build(w, cx))
             .child(format!("+{others}"))
             .on_click(move |_, window, cx| {
@@ -582,17 +590,21 @@ fn card(ops: &Entity<Ops>, p: &Palette, v: &OpView) -> Stateful<Div> {
         let vid = v.id;
         icon_button(("card-cancel", id), p, L::X, t!("İptal"), move |_, cx| ops.update(cx, |o, cx| o.cancel_op(vid, cx)))
     };
-    let green: Hsla = gpui_kit::rgb(0x30D158).into();
     match v.stage {
         Stage::Result(Outcome::Failed) => {
             let details = {
                 let ops = ops.clone();
                 text_button(("card-details", id), p, t!("Ayrıntılar"), false, move |window, cx| open_center(&ops, window, cx))
             };
+            let retry = v.can_retry.then(|| {
+                let ops = ops.clone();
+                let (vid, name) = (v.id, crate::status_center::retry_name(&v.title));
+                named_button(("card-retry", id), p, t!("Yeniden dene").into(), name.into(), true, move |_, cx| crate::status_center::retry(&ops, vid, cx))
+            });
             shell
                 .child(title(L::CircleAlert, p.danger, v.title.clone()))
                 .child(div().text_xs().text_color(p.text_secondary).child(failure_text(v)))
-                .child(h_flex().gap_2().items_center().child(details).child(div().flex_1()).child(dismiss))
+                .child(h_flex().gap_2().items_center().children(retry).child(details).child(div().flex_1()).child(dismiss))
         }
         Stage::Result(Outcome::Done) => {
             let open = v.open_dest.clone().map(|dir| {
@@ -613,7 +625,7 @@ fn card(ops: &Entity<Ops>, p: &Palette, v: &OpView) -> Stateful<Div> {
             // a button the operation brought itself (the folder organizer's "Geri al")
             let own = v.action.clone().map(|(label, run)| text_button(("card-act", id), p, label, false, move |_, cx| run(cx)));
             shell
-                .child(title(L::CircleCheck, green, v.title.clone()))
+                .child(title(L::CircleCheck, p.success, v.title.clone()))
                 .child(div().text_xs().text_color(p.text_secondary).child(t!("Tamamlandı")))
                 .child(h_flex().gap_2().items_center().children(open).children(undo).children(own).child(div().flex_1()).child(dismiss))
         }

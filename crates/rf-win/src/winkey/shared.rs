@@ -270,7 +270,7 @@ impl Shared {
         self.digits_on.load(Ordering::Relaxed)
     }
 
-    /// Win+1 .. Win+9 are to be taken ([`Shared::digits_on`]).
+    /// Win+1 .. Win+9, and Win+T, are to be taken ([`Shared::digits_on`]).
     pub fn set_digits(&self, on: bool) {
         self.digits_on.store(on, Ordering::Relaxed);
     }

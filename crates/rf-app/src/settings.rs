@@ -71,7 +71,7 @@ impl SettingsExt for Settings {
         COMPACT_MENUS.store(self.windows_file_explorer_theme && self.compact_menus, Ordering::Relaxed);
         self.apply_text_size();
         COMMAND_BAR_HEIGHT.store(self.command_bar_height, Ordering::Relaxed);
-        DOCK_ON_RIGHT.store(self.dock_position == DockPosition::Right, Ordering::Relaxed);
+        DOCK_VERTICAL.store(self.dock_position.edge().is_vertical(), Ordering::Relaxed);
         MAIN_ONLY.store(main_window_only(self.backdrop), Ordering::Relaxed);
         // (the Dock's performance mode: no motion in the Dock's process, whatever the app's own setting)
         let dock_still = self.dock_performance && crate::background::DOCK_PROCESS.load(Ordering::Relaxed);
@@ -189,6 +189,14 @@ pub fn follow_system_appearance(cx: &mut App) {
     }
 }
 
+/// Tells the toolkit whether its animations play (the dialogs' and menus' arrival, a card that slides in): they ask a flag of its own,
+/// not our setting. It was set only when a tab opened, so switching animations off reached the dialogs at the next new tab, and the
+/// processes without tabs (the Dock, DirectLook) never. For the start of a process that opens windows and every change of the setting;
+/// a new tab asks again, because "System" follows a Windows setting that may change while we run.
+pub fn follow_animations(cx: &mut App) {
+    cx.set_reduce_motion(!animations());
+}
+
 /// Keeps gpui-component widgets (inputs, menus) in the same light/dark mode as our palette.
 pub fn apply_component_theme(cx: &mut App) {
     use gpui_kit::component::theme::{Theme, ThemeMode};
@@ -279,6 +287,7 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
         crate::state_api::apply(s.state_api, cx);
     }
     s.apply_side_effects();
+    follow_animations(cx);
     apply_component_theme(cx);
     let icon_pack_changed = s.icon_theme != old.icon_theme || s.icon_theme_pack != old.icon_theme_pack || s.theme_folder != old.theme_folder;
     let theme_changed = s.theme != old.theme;
@@ -839,6 +848,21 @@ show_hidden = true").unwrap();
         assert!(!prefs.open_in_background_tab, "Open in new tab in background is off by default: \"Open in new tab\" stays a side button");
     }
 
+    /// Windows' classic menu is what a right click opens until the user chose: a file that names the choice keeps it, one that never did
+    /// gets the new default and keeps everything else it says.
+    #[cfg(windows)]
+    #[test]
+    fn the_classic_menu_is_the_default_and_a_saved_choice_stays() {
+        assert!(Settings::default().menu.always_classic);
+        let old = Settings::parse_migrated("single_click = \"always\"\n[menu]\ntags = false\nshift_classic = true\n").unwrap();
+        assert!(old.menu.always_classic && old.menu.shift_classic && !old.menu.tags, "the menu's other values stay");
+        assert_eq!(old.single_click, crate::settings::ClickPref::Always);
+        let chosen = Settings::parse_migrated("[menu]\nalways_classic = false\n").unwrap();
+        assert!(!chosen.menu.always_classic);
+        let saved = toml::to_string(&chosen).unwrap();
+        assert!(!Settings::parse_migrated(&saved).unwrap().menu.always_classic, "and after a save");
+    }
+
     #[test]
     fn a_double_click_on_a_tab_does_not_close_it_until_asked() {
         assert!(!Settings::default().double_click_closes_tab, "issue 2906: off by default, a double click is easy to make by accident");
@@ -1389,6 +1413,7 @@ dock_own_notifications = 3
         assert_eq!(back.dock_start_icon, "custom-start.png");
         assert_eq!(back.dock_position, DockPosition::Right);
         assert_eq!(back.dock_position.edge(), rf_win::dock::layout::DockEdge::Right);
+        assert_eq!(Settings::parse_lenient("dock_position = \"left\"\n").unwrap().dock_position.edge(), rf_win::dock::layout::DockEdge::Left);
         assert_eq!(Settings::default().dock_maximized_backdrop, super::DockMaximizedBackdrop::Off);
         assert!(!Settings::default().dock_backdrop_always);
         assert!(!super::DockMaximizedBackdrop::Off.is_on());
@@ -1585,7 +1610,6 @@ dock_own_notifications = 3
         assert!(!parsed.ctrl_9_last_tab);
     }
 
-    /// Total Commander's keys change what F5 and F6 do: off until the user turns them on, and kept once on.
     #[test]
     fn reuse_window_on_launch_default_off_and_round_trips() {
         assert!(!Settings::default().reuse_window_on_launch);
@@ -1594,6 +1618,9 @@ dock_own_notifications = 3
         let custom = Settings { reuse_window_on_launch: true, ..Default::default() };
         assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().reuse_window_on_launch);
     }
+
+    /// Total Commander's keys change what F5 and F6 do: off until the user turns them on, and kept once on.
+    #[test]
     fn tc_confirm_ops_default_off_and_round_trips() {
         assert!(!Settings::default().tc_confirm_ops);
         let older = Settings::parse_lenient("theme = \"dark\"\n").unwrap();

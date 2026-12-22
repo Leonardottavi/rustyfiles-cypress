@@ -655,13 +655,13 @@ fn open_window(cx: &mut App) {
         is_minimizable: false,
         // the app's own popup look: on HyperGlass when that is the backdrop (as the quick search), else Windows' acrylic; the popup
         // menus' material when one is chosen (issue 380)
-        window_background: match cx.global::<Settings>().menu_material.for_panel(glassy(cx), false, crate::settings::materials_available(), crate::settings::glass_available()) {
+        window_background: match crate::theme::menu_material(cx).for_panel(glassy(cx), false, crate::settings::materials_available(), crate::settings::glass_available()) {
             Some((_, bg, _)) => bg,
             None => crate::theme::popup_material(glassy(cx)),
         },
         ..Default::default()
     };
-    let glass = match cx.global::<Settings>().menu_material.for_panel(glassy(cx), false, crate::settings::materials_available(), crate::settings::glass_available()) {
+    let glass = match crate::theme::menu_material(cx).for_panel(glassy(cx), false, crate::settings::materials_available(), crate::settings::glass_available()) {
         Some((liquid, _, _)) => liquid,
         None => glassy(cx),
     };
@@ -732,8 +732,8 @@ impl Render for QuestionView {
         let (qn, qy, qx) = (q.clone(), q.clone(), q);
         // over glass a wash, or the plain fill until the glass runs (never a see-through window with nothing behind it)
         // (a solid popup material: the window is opaque, so the panel paints its own card)
-        let opaque = cx.global::<Settings>().menu_material.for_panel(false, false, crate::settings::materials_available(), crate::settings::glass_available()).is_some_and(|(_, _, o)| o);
-        let fill = if opaque { Some(p.card_bg) } else { self.glass.as_ref().map(|g| crate::glass_watch::panel_fill(p.dark, g.fallback())).or_else(|| crate::theme::popup_fill(&p)) };
+        let opaque = crate::theme::menu_material(cx).for_panel(false, false, crate::settings::materials_available(), crate::settings::glass_available()).is_some_and(|(_, _, o)| o);
+        let fill = if opaque { Some(p.card_bg) } else { self.glass.as_ref().map(|g| g.fill(&p)).or_else(|| crate::theme::popup_fill(&p)) };
         let content = v_flex()
             .w_full()
             .p_4()
@@ -807,6 +807,8 @@ impl Render for QuestionView {
 fn primary(id: &'static str, p: &Palette, label: &str, run: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label.to_string())
         .h(px(32.))
         .px_4()
         .flex()
@@ -817,8 +819,9 @@ fn primary(id: &'static str, p: &Palette, label: &str, run: impl Fn(&mut Window,
         .text_sm()
         .cursor_pointer()
         .tab_index(0)
-        .hover(|s| s.opacity(0.9))
-        .active(|s| s.opacity(0.8))
+        .focus_visible(p.focus_ring())
+        .hover(|s| p.dialog_primary_hover(s))
+        .active(|s| s.bg(p.dialog_colored_button(p.accent, true)))
         .child(label.to_string())
         .on_click(move |_, window, cx| run(window, cx))
         .into_any_element()
@@ -845,17 +848,12 @@ pub(crate) fn menu_items(paths: &[PathBuf], cx: &App) -> Vec<Item> {
     v
 }
 
-pub(crate) fn open_settings(cx: &mut App) {
+fn open_settings(cx: &mut App) {
     crate::settings_view::open_page(crate::settings_view::Page::Ferry, cx);
     crate::workspace::show_settings(cx);
 }
 
-/// The devices seen nearby right now, for the classic menu's second menu (`FolderView::ferry_menu`).
-pub(crate) fn peers(cx: &App) -> Vec<Peer> {
-    cx.try_global::<Ferry>().map(|f| f.peers.clone()).unwrap_or_default()
-}
-
-pub(crate) fn send(peer: &Peer, paths: Vec<PathBuf>, cx: &mut App) {
+fn send(peer: &Peer, paths: Vec<PathBuf>, cx: &mut App) {
     let Some(n) = cx.global::<Ferry>().nearby.clone() else { return };
     match n.send(peer.id.clone(), paths.iter().map(|p| p.to_string_lossy().into_owned()).collect()) {
         Ok(transfer) => track(cx, transfer, format!("{}: {}", t!("Ferry ile gönderiliyor"), peer.name), None),

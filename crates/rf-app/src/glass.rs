@@ -7,8 +7,10 @@ use std::sync::{Mutex, OnceLock};
 
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Bounds, IntoElement, Pixels, Styled, Window, canvas, div, px};
+use gpui_kit::{Bounds, IntoElement, Pixels, Rgba, Styled, Window, canvas, div, px};
 use rf_win::glass::LensSpec;
+
+use crate::veil::Backdrop;
 
 /// `RUSTYFILES_GLASS=1`: every main window uses the Glass backdrop for this run, whatever the saved setting says (and nothing is saved).
 /// Read once. "0" and an empty value mean off.
@@ -59,6 +61,8 @@ pub fn set_liquid_popup(hwnd: isize, on: bool) {
     v.retain(|&h| h != hwnd);
     if on && hwnd != 0 {
         v.push(hwnd);
+    } else {
+        backdrops().remove(&hwnd);
     }
     LIQUID_POPUPS_ANY.store(!v.is_empty(), std::sync::atomic::Ordering::Relaxed);
 }
@@ -74,6 +78,41 @@ pub(crate) fn liquid_decision(window_shows_glass: bool, popup_over_glass: bool) 
 pub fn liquid(hwnd: isize) -> bool {
     let popup = LIQUID_POPUPS_ANY.load(std::sync::atomic::Ordering::Relaxed) && LIQUID_POPUPS.lock().unwrap_or_else(|p| p.into_inner()).contains(&hwnd);
     liquid_decision(shown(hwnd), popup)
+}
+
+/// How bright the picture behind each glass is, as its veil follows it (`veil`). Only for the windows and popups whose text needs it: the
+/// Dock's islands and popups have a tone of their own.
+static BACKDROPS: Mutex<BTreeMap<isize, Backdrop>> = Mutex::new(BTreeMap::new());
+
+fn backdrops() -> std::sync::MutexGuard<'static, BTreeMap<isize, Backdrop>> {
+    BACKDROPS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// One look at the picture behind this window's running glass, from the watch the window keeps on the engine anyway. True when the
+/// veil changed: the window has to be drawn again.
+pub fn look_behind(hwnd: isize) -> bool {
+    let Some(luma) = rf_win::glass::backdrop_luma(hwnd).filter(|l| l.is_finite()) else { return false };
+    let now = Instant::now();
+    let mut all = backdrops();
+    match all.get_mut(&hwnd) {
+        Some(b) => b.look(luma, now, crate::settings::animations()),
+        None => {
+            all.insert(hwnd, Backdrop::new(luma, now));
+            true
+        }
+    }
+}
+
+/// How long until the next look at a running glass: `rest`, or a frame while the veil is on its way.
+pub fn next_look(hwnd: isize, rest: Duration) -> Duration {
+    if backdrops().get(&hwnd).is_some_and(|b| b.moving(Instant::now())) { Duration::from_millis(16) } else { rest }
+}
+
+/// What this window's glass shows behind a dark or light veil, or `None` while it is not known.
+pub fn behind(hwnd: isize, dark: bool) -> Option<Rgba> {
+    let luma = backdrops().get(&hwnd)?.worst(dark, Instant::now());
+    let [r, g, b] = rf_win::glass::graded(dark, luma);
+    Some(Rgba { r, g, b, a: 1. })
 }
 
 /// A popup, menu or flyout of ours (its HWND at hand) stays out of the screen capture while some window has glass. Otherwise the glass
@@ -452,6 +491,7 @@ pub fn forget_window(hwnd: isize) {
     lenses().forget(hwnd);
     tracks().retain(|&(h, _), _| h != hwnd);
     strips().remove(&hwnd);
+    backdrops().remove(&hwnd);
 }
 
 #[cfg(test)]

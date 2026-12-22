@@ -20,7 +20,7 @@ use windows::core::PCWSTR;
 
 use crate::engine_guard::{self as guard, Life, NoShellEngine, Op, Plan};
 use crate::shell::ensure_com;
-use crate::wide::wide;
+use crate::wide::{ReadsAsAnother, as_written, loses_its_end, reads_as_another, wide};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transfer {
@@ -28,8 +28,10 @@ pub enum Transfer {
     Move,
 }
 
+/// The engine's item for `p`: every path it works on or into comes through here. One that Windows reads as another item's is an error
+/// ([`ReadsAsAnother`](crate::wide::ReadsAsAnother)): the engine took `data` for `data.`, and deleted what nobody had selected.
 fn item(p: &Path) -> anyhow::Result<IShellItem> {
-    let w = crate::wide::shell_name(p);
+    let w = crate::wide::shell_name(p)?;
     match unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) } {
         Ok(item) => Ok(item),
         // a phone's item the shell does not take back by its name (issue 221): found by walking down to it
@@ -162,7 +164,35 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path) -> anyhow:
 }
 
 /// The engine part of every transfer: `flags` as the caller wants them, `tracker` the one the sink reports to.
+/// The path in a copy or move of `p` into `dest_dir` that the engine could take for another item's, if there is one: either itself, or
+/// something inside `p` (the engine names what it finds there by plain paths too, and has not been seen to tell such items apart).
+/// Links are not followed. A folder that cannot be listed is passed
+/// over: the engine asks for the rights to read it.
+pub(crate) fn misread_by_shell(p: &Path, dest_dir: &Path) -> Option<ReadsAsAnother> {
+    if let Some(path) = [p, dest_dir].into_iter().find(|p| reads_as_another(p)) {
+        return Some(ReadsAsAnother { path: path.to_path_buf() });
+    }
+    // (a phone's item or a server's address is nothing to look into here)
+    let real_dir = |m: std::io::Result<std::fs::Metadata>| m.is_ok_and(|m| m.is_dir() && !crate::fastcopy::is_reparse(&m));
+    let mut dirs = if p.is_absolute() && real_dir(std::fs::symlink_metadata(as_written(p))) { vec![p.to_path_buf()] } else { Vec::new() };
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(as_written(&d)).into_iter().flatten().flatten() {
+            let path = d.join(e.file_name());
+            if loses_its_end(&e.file_name()) {
+                return Some(ReadsAsAnother { path });
+            }
+            if real_dir(e.metadata()) {
+                dirs.push(path);
+            }
+        }
+    }
+    None
+}
+
 fn transfer_through_engine(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, flags: u32, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+    if let Some(e) = sources.iter().find_map(|s| misread_by_shell(s, dest_dir)) {
+        return Err(e.into());
+    }
     let op_kind = if kind == Transfer::Copy { Op::Copy } else { Op::Move };
     needs_shell(op_kind)?;
     let run = move |sources: &[PathBuf], extra: u32, tracker: Arc<Tracker>| {
@@ -376,7 +406,11 @@ fn recycle_asking(paths: &[PathBuf], tracker: &Arc<Tracker>, run: impl Fn(&[Path
     if spared.is_empty() || tracker.cancel.load(Ordering::Relaxed) || !matches!(result, Ok(true)) {
         return result;
     }
-    run(&spared, true)
+    // (looked at again right before this pass, which has no sparing sink: an item the engine must not see gets no question from it, it
+    //  is announced as recycled and is gone. It was fit when the delete began, and that may be long ago)
+    let (kept, ask) = split_for_engine(&spared);
+    let done = ask.is_empty() || run(&ask, true)?;
+    if kept.is_empty() { Ok(done) } else { Err(NotRecycled { left: kept }.into()) }
 }
 
 /// Whether `p` is on a fixed drive whose Recycle Bin is on but would not take an item of its size (see [`recycle_asking`]). A drive
@@ -389,6 +423,161 @@ fn too_large_for_bin(p: &Path) -> bool {
     !settings.disabled && !crate::organize::bin_accepts(settings, crate::fastrecycle::size_of_parallel(p).0)
 }
 
+/// The longest path the engine still takes to the Recycle Bin, whatever the item is (a folder's limit is a little below a file's).
+const BIN_PATH_MAX: usize = 257;
+
+fn path_len(p: &Path) -> usize {
+    use std::os::windows::ffi::OsStrExt;
+    p.as_os_str().encode_wide().count()
+}
+
+/// Why the engine must not see `p` on its way to the bin, if it must not: `p` or something inside it has a path too long for it, or one
+/// Windows [`reads_as_another`] item's, or could not be looked at, and is then taken for one that has. Links are not followed. Reads the
+/// disk, by the `\\?\` name: by the plain one a folder whose name ends in a space is another folder, or none, and the long path under it
+/// was not seen.
+fn kept_from_engine(p: &Path) -> Option<NotBinned> {
+    let mut another = reads_as_another(p);
+    let why = |long: bool, another: bool| if long { Some(NotBinned::TooLong) } else { another.then_some(NotBinned::ReadsAsAnother) };
+    if !p.is_absolute() {
+        // (a name the shell makes: there is nothing on a disk to look at)
+        return why(path_len(p) > BIN_PATH_MAX, another);
+    }
+    let top = crate::wide::verbatim(p);
+    // (what `\\?\` and `\\?\UNC\` add to the plain path)
+    let prefix = if top.as_os_str().as_encoded_bytes().starts_with(br"\\?\UNC\") { 6 } else { 4 };
+    let too_long = |q: &Path| path_len(q) > BIN_PATH_MAX + prefix;
+    let mut any_too_long = || -> std::io::Result<bool> {
+        if too_long(&top) {
+            return Ok(true);
+        }
+        let mut dirs = vec![top.clone()];
+        while let Some(d) = dirs.pop() {
+            let m = std::fs::symlink_metadata(&d)?;
+            if !m.is_dir() || crate::fastcopy::is_reparse(&m) {
+                continue;
+            }
+            for e in std::fs::read_dir(&d)? {
+                let e = e?;
+                let inside = e.path();
+                if too_long(&inside) {
+                    return Ok(true);
+                }
+                another |= loses_its_end(&e.file_name());
+                if e.file_type()?.is_dir() {
+                    dirs.push(inside);
+                }
+            }
+        }
+        Ok(false)
+    };
+    match any_too_long() {
+        Ok(long) => why(long, another),
+        Err(e) => Some(NotBinned::failed(&e)),
+    }
+}
+
+/// `paths` in two: what the engine must not see ([`kept_from_engine`]), with why, and what it may take.
+fn split_for_engine(paths: &[PathBuf]) -> (Vec<(PathBuf, NotBinned)>, Vec<PathBuf>) {
+    let (mut kept, mut fits) = (Vec::new(), Vec::new());
+    for p in paths {
+        match kept_from_engine(p) {
+            Some(why) => kept.push((p.clone(), why)),
+            None => fits.push(p.clone()),
+        }
+    }
+    (kept, fits)
+}
+
+/// Why an item did not go to the Recycle Bin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NotBinned {
+    /// Its path, or one inside it, is longer than the engine recycles, and our own way does not cover its drive.
+    TooLong,
+    /// The bin has no room for it.
+    NoRoom,
+    /// Its path is too long for the engine, and its content lives only in the cloud, which our own way would fetch first.
+    Online,
+    /// Windows [`reads_as_another`] item its path or a path inside it, and our own way does not cover its drive.
+    ReadsAsAnother,
+    /// Windows' error for it.
+    Os(i32),
+}
+
+impl NotBinned {
+    fn failed(e: &std::io::Error) -> Self {
+        NotBinned::Os(e.raw_os_error().unwrap_or(windows::Win32::Foundation::ERROR_GEN_FAILURE.0 as i32))
+    }
+}
+
+/// Items left where they are, because the engine would have deleted them for good and our own way into the bin did not take them
+/// either. Everything else asked for was done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotRecycled {
+    pub left: Vec<(PathBuf, NotBinned)>,
+}
+
+impl std::fmt::Display for NotRecycled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} item(s) were not deleted, the Recycle Bin did not take them: {:?}", self.left.len(), self.left)
+    }
+}
+
+impl std::error::Error for NotRecycled {}
+
+/// Whether `why` says that another program holds `p`. For a folder with an open file inside Windows only says "access denied": it is
+/// that when this user may move the folder all the same. (Restart Manager, which names the programs, does not take paths this long.)
+fn held_by_another(p: &Path, why: NotBinned) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+    use windows::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT};
+    let NotBinned::Os(code) = why else { return false };
+    let may_move_folder = || {
+        let p = crate::wide::verbatim(p);
+        let flags = (FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0;
+        std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) && std::fs::OpenOptions::new().access_mode(DELETE.0).custom_flags(flags).open(&p).is_ok()
+    };
+    in_use(HRESULT::from_win32(code as u32)) || code == ERROR_ACCESS_DENIED.0 as i32 && may_move_folder()
+}
+
+/// Sends the items of `paths` the engine must not see to the bin by `own` (which says why it left one). What another program holds is
+/// asked about in the app's "in use" window and tried again. Gives back what the engine may take, and the error for what is left.
+///
+/// WHY (measured): the engine announces an item whose path, or the path of something inside it, is over 260 characters as "will be
+/// recycled" and then deletes it for good, without a question and without an error. One whose name ends in a dot or a space it does not
+/// see at all: it takes the item without that ending, which nobody selected.
+fn recycle_long(paths: &[PathBuf], tracker: &Tracker, own: &dyn Fn(&Path) -> Option<crate::fastrecycle::Left>) -> (Vec<PathBuf>, Option<anyhow::Error>) {
+    use crate::fastrecycle::Left;
+    let (mut todo, fits) = split_for_engine(paths);
+    let mut left: Vec<(PathBuf, NotBinned)> = Vec::new();
+    let held = loop {
+        let mut held = Vec::new();
+        // (one at a time: our own way takes nothing at all of a set that lies on several drives)
+        for (p, kept) in todo {
+            let why = match own(&p) {
+                None => continue,
+                Some(Left::NotSure) => kept,
+                Some(Left::NoRoom) => NotBinned::NoRoom,
+                Some(Left::Online) if kept == NotBinned::TooLong => NotBinned::Online,
+                Some(Left::Online) => kept,
+                Some(Left::Failed(e)) => NotBinned::failed(&e),
+            };
+            if held_by_another(&p, why) { held.push((p, why)) } else { left.push((p, why)) }
+        }
+        let items: Vec<PathBuf> = held.iter().map(|(p, _)| p.clone()).collect();
+        if held.is_empty() || tracker.cancel.load(Ordering::Relaxed) || !tracker.in_use.as_ref().is_some_and(|ask| ask(&items, Held::Delete)) {
+            break held;
+        }
+        todo = held;
+    };
+    let error = if left.is_empty() && !held.is_empty() {
+        Some(HeldSkipped { held: Held::Delete, left: held.into_iter().map(|(p, _)| p).collect() }.into())
+    } else {
+        left.extend(held);
+        (!left.is_empty()).then(|| NotRecycled { left }.into())
+    };
+    (fits, error)
+}
+
 /// Delete to the recycle bin (`permanent = false`) or permanently (Windows asks for confirmation).
 pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
     let flags = if permanent { 0 } else { recycle_flags() };
@@ -398,25 +587,36 @@ pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
 /// The engine part of every delete. With no shell: a permanent delete is our own parallel delete alone (what it cannot remove is an
 /// error that says so), the Recycle Bin is refused.
 fn delete_through_engine(paths: &[PathBuf], permanent: bool, flags: u32, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
-    // An item named like a device (`nul`) is removed here by its `\\?\` name: neither the engine nor a plain file call reaches it
-    // ([`device_named`]). Only for a permanent delete: the Recycle Bin cannot take such an item.
+    // An item named like a device (`nul`), or that Windows [`reads_as_another`] or holds one it does, is removed here by its `\\?\` name:
+    // neither the engine nor a plain file call reaches it ([`device_named`]). Only for a permanent delete: the Recycle Bin cannot take
+    // the first, and the others go there our own way ([`recycle_long`]).
     let rest: Vec<PathBuf>;
-    let paths = if permanent && paths.iter().any(|p| device_named(p)) {
-        for p in paths.iter().filter(|p| device_named(p)) {
-            remove_device_named(p)?;
+    let paths = if permanent {
+        let (as_written, others): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|p| device_named(p) || kept_from_engine(p) == Some(NotBinned::ReadsAsAnother));
+        for p in &as_written {
+            remove_as_written(p)?;
             if let Some(dir) = p.parent() {
                 crate::shell::notify_updated(dir);
             }
         }
-        rest = paths.iter().filter(|p| !device_named(p)).cloned().collect();
-        if rest.is_empty() {
+        if others.is_empty() && !as_written.is_empty() {
             return Ok(true);
         }
+        rest = others;
         &rest[..]
     } else {
         paths
     };
     let op_kind = if permanent { Op::PermanentDelete } else { Op::RecycleDelete };
+    if !permanent {
+        needs_shell(op_kind)?;
+        let (fits, left) = recycle_long(paths, &tracker, &|long| crate::fastrecycle::recycle_or_why(&[long.to_path_buf()], &tracker).pop().map(|(_, why)| why));
+        if tracker.cancel.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let done = fits.is_empty() || recycle_or_delete(&fits, false, flags, tracker)?;
+        return left.map_or(Ok(done), Err);
+    }
     if guard::plan(op_kind, guard::shell_present()) == Plan::Own {
         let threads = crate::fastdelete::threads_for(paths);
         let done = crate::fastdelete::delete_without_shell(paths, tracker.clone(), threads)?;
@@ -426,6 +626,12 @@ fn delete_through_engine(paths: &[PathBuf], permanent: bool, flags: u32, tracker
         }
         return Ok(done);
     }
+    recycle_or_delete(paths, true, flags, tracker)
+}
+
+/// The engine's passes of a delete, once [`delete_through_engine`] has settled that the engine is the one to do it.
+fn recycle_or_delete(paths: &[PathBuf], permanent: bool, flags: u32, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+    let op_kind = if permanent { Op::PermanentDelete } else { Op::RecycleDelete };
     needs_shell(op_kind)?;
     let run_once = move |paths: &[PathBuf], flags: u32, tracker: Arc<Tracker>| {
         let paths = paths.to_vec();
@@ -477,21 +683,42 @@ pub fn device_named(p: &Path) -> bool {
     n > 0 && n < full.len() && full.starts_with(&dev)
 }
 
-/// Removes an item [`device_named`] for good, by its `\\?\` name, which Windows takes as written.
-fn remove_device_named(p: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStringExt;
-    let mut w = crate::wide::long_path(p);
-    w.pop(); // NUL
-    let p = PathBuf::from(std::ffi::OsString::from_wide(&w));
+/// Removes an item for good by its `\\?\` name, which Windows takes as written.
+fn remove_as_written(p: &Path) -> std::io::Result<()> {
+    let p = crate::wide::verbatim(p);
     if std::fs::symlink_metadata(&p)?.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) }
 }
 
+/// Whether the engine refuses to rename `path` to `to` for the length of either: it said "cancelled" for such an item, after a window
+/// of its own. A folder's limit is lower than a file's (room for an 8.3 name inside it). A name the shell makes is not a path and
+/// has no such limit.
+fn too_long_to_rename(path: &Path, to: &Path) -> bool {
+    let longest = path_len(path).max(path_len(to));
+    path.is_absolute() && (longest >= 260 || longest >= 248 && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()))
+}
+
 pub fn rename(path: &Path, new_name: &str) -> anyhow::Result<bool> {
+    let to = path.with_file_name(new_name);
+    // Our own rename takes every name as written, so it would make an item named like a device (`nul`), which no program opens or
+    // deletes by its plain path ([`device_named`]). The engine refuses such a name by itself.
+    let direct = || if device_named(&to) { Err(std::io::Error::from_raw_os_error(windows::Win32::Foundation::ERROR_INVALID_NAME.0 as i32)) } else { rename_no_replace(path, &to) };
+    // (our own rename takes names that end in a dot or a space as written too; the engine renamed the item without that ending)
+    if too_long_to_rename(path, &to) || reads_as_another(path) || reads_as_another(&to) {
+        return match direct() {
+            Ok(()) => {
+                if let Some(dir) = path.parent() {
+                    crate::shell::notify_updated(dir);
+                }
+                Ok(true)
+            }
+            Err(e) if e.raw_os_error().is_some_and(|c| in_use(HRESULT::from_win32(c as u32))) => Err(InUse.into()),
+            Err(e) => Err(e.into()),
+        };
+    }
     if guard::plan(Op::Rename, guard::shell_present()) == Plan::Own {
         // no shell: the same rename as a plain file call, failing instead of replacing; the app's own undo list records it as before
-        let to = path.with_file_name(new_name);
         log::info!("rename: no shell window, renaming directly");
-        rename_no_replace(path, &to)?;
+        direct()?;
         return Ok(true);
     }
     // First with the shell's error windows off: an item another program holds comes back as `InUse`, and the app says so in its own
@@ -772,7 +999,11 @@ fn item_path(it: &IShellItem) -> Option<PathBuf> {
         let p = it.GetDisplayName(windows::Win32::UI::Shell::SIGDN_FILESYSPATH).ok()?;
         let s = p.to_string().ok();
         windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
-        s.map(PathBuf::from)
+        // (a path over 260 characters comes back in its `\\?\` form, and the undo list and the tags look for the plain one)
+        s.map(|s| match s.strip_prefix(r"\\?\UNC\") {
+            Some(share) => PathBuf::from(format!(r"\\{share}")),
+            None => PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s)),
+        })
     }
 }
 
@@ -927,7 +1158,7 @@ fn resolved(p: &Path) -> PathBuf {
     let mut tail: Vec<std::ffi::OsString> = Vec::new();
     let mut cur = p.to_path_buf();
     loop {
-        if let Ok(real) = std::fs::canonicalize(&cur) {
+        if let Ok(real) = std::fs::canonicalize(as_written(&cur)) {
             return tail.iter().rev().fold(real, |acc, n| acc.join(n));
         }
         match (cur.file_name().map(|n| n.to_os_string()), cur.parent().map(|d| d.to_path_buf())) {
@@ -946,7 +1177,7 @@ pub fn lands_inside(dest_dir: &Path, src: &Path) -> bool {
         return true;
     }
     // a link or junction at the destination (or `subst`, a mapped drive against its share, an 8.3 name) leading back into the source
-    match std::fs::symlink_metadata(src) {
+    match std::fs::symlink_metadata(as_written(src)) {
         Ok(m) if m.is_dir() && !crate::fastcopy::is_reparse(&m) => name_inside(&resolved(dest_dir), &resolved(src)),
         _ => false,
     }
@@ -955,7 +1186,7 @@ pub fn lands_inside(dest_dir: &Path, src: &Path) -> bool {
 /// The refusal for a copy or move of folders into themselves, before the first byte of either engine.
 pub fn refuse_into_own_folder(sources: &[PathBuf], dest_dir: &Path) -> anyhow::Result<()> {
     for s in sources {
-        let is_dir = std::fs::symlink_metadata(s).map(|m| m.is_dir()).unwrap_or(false);
+        let is_dir = std::fs::symlink_metadata(as_written(s)).map(|m| m.is_dir()).unwrap_or(false);
         if is_dir && lands_inside(dest_dir, s) {
             return Err(IntoOwnFolder { folder: s.clone() }.into());
         }
@@ -1052,6 +1283,8 @@ pub(crate) mod probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fastrecycle::Left;
+    use std::os::windows::fs::OpenOptionsExt;
     use windows_core::HRESULT;
 
     /// Issue 3283: a folder into itself or below itself is told by its name in every spelling Windows reads the same.
@@ -1285,6 +1518,303 @@ mod tests {
         // had the engine gone on copying behind the held call, nothing would be left to do after the resume
         let part = at_pause.1 as f64 / at_pause.0.max(1) as f64;
         assert!(rest.as_secs_f64() > whole.as_secs_f64() * (1.0 - part) * 0.3, "the rest took {rest:?} of a {whole:?} copy paused at {part:.2}");
+    }
+
+    /// A folder of its own whose path is longer than Windows' 260 characters, with a file in it, and a short folder beside it. Removed
+    /// again when it goes out of scope, by its `\\?\` name.
+    struct Deep {
+        root: PathBuf,
+        dir: PathBuf,
+        short: PathBuf,
+    }
+
+    impl Deep {
+        fn new(name: &str) -> Deep {
+            let root = scratch(name);
+            let dir = (0..5).fold(root.clone(), |d, i| d.join(format!("{i}{}", "d".repeat(59))));
+            std::fs::create_dir_all(&dir).unwrap();
+            assert!(dir.as_os_str().len() > 300);
+            let short = root.join("short");
+            std::fs::create_dir(&short).unwrap();
+            std::fs::write(dir.join("a.txt"), b"long").unwrap();
+            Deep { root, dir, short }
+        }
+    }
+
+    impl Drop for Deep {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(crate::wide::verbatim(&self.root));
+        }
+    }
+
+    #[test]
+    fn a_long_path_is_renamed() {
+        let d = Deep::new("long-rename");
+        guard::with_no_shell(|| assert!(rename(&d.dir.join("a.txt"), "b.txt").unwrap()));
+        assert_eq!(std::fs::read(d.dir.join("b.txt")).unwrap(), b"long");
+        assert!(rename(&d.dir.join("b.txt"), "nul").is_err(), "a device's name");
+        guard::with_no_shell(|| assert!(rename(&d.short, "nul").is_err()));
+        assert!(d.dir.join("b.txt").exists() && d.short.exists());
+        if guard::not_run_without_shell("fileops::tests::a_long_path_is_renamed") {
+            return;
+        }
+        assert!(rename(&d.dir.join("b.txt"), "c.txt").unwrap());
+        assert_eq!(std::fs::read(d.dir.join("c.txt")).unwrap(), b"long");
+        assert!(!d.dir.join("b.txt").exists());
+        // (a folder, and a new name that alone makes a short path long)
+        let long_name = "n".repeat(240);
+        assert!(rename(&d.short, &long_name).unwrap());
+        assert!(d.root.join(&long_name).is_dir());
+    }
+
+    #[test]
+    fn a_long_path_is_deleted_for_good() {
+        let d = Deep::new("long-delete");
+        guard::with_no_shell(|| assert!(delete_tracked(&[d.dir.join("a.txt")], true, quiet_tracker()).unwrap()));
+        assert!(!d.dir.join("a.txt").exists());
+        if guard::not_run_without_shell("fileops::tests::a_long_path_is_deleted_for_good") {
+            return;
+        }
+        std::fs::write(d.dir.join("b.txt"), b"x").unwrap();
+        assert!(delete_tracked(&[d.dir.join("b.txt")], true, quiet_tracker()).unwrap());
+        assert!(!d.dir.join("b.txt").exists());
+    }
+
+    #[test]
+    fn a_long_path_is_copied_and_moved() {
+        if guard::not_run_without_shell("fileops::tests::a_long_path_is_copied_and_moved") {
+            return;
+        }
+        let d = Deep::new("long-transfer");
+        let a = d.dir.join("a.txt");
+        // out of the long folder, into it, and beside itself
+        assert!(transfer_tracked(Transfer::Copy, std::slice::from_ref(&a), &d.short, quiet_tracker()).unwrap());
+        assert_eq!(std::fs::read(d.short.join("a.txt")).unwrap(), b"long");
+        std::fs::rename(d.short.join("a.txt"), d.short.join("b.txt")).unwrap();
+        let t = quiet_tracker();
+        assert!(transfer_tracked(Transfer::Move, &[d.short.join("b.txt")], &d.dir, t.clone()).unwrap());
+        assert_eq!(std::fs::read(d.dir.join("b.txt")).unwrap(), b"long");
+        assert!(!d.short.join("b.txt").exists());
+        assert_eq!(*t.results.lock().unwrap(), [(d.short.join("b.txt"), d.dir.join("b.txt"))], "what undo moves back");
+        assert!(transfer_tracked(Transfer::Copy, std::slice::from_ref(&a), &d.dir, quiet_tracker()).unwrap());
+        assert_eq!(std::fs::read_dir(&d.dir).unwrap().count(), 3, "a.txt, b.txt and the copy of a.txt");
+        // our own engine, which does the ordinary ones: a whole tree with long paths inside
+        let top = d.dir.ancestors().find(|p| p.parent() == Some(&d.root)).unwrap();
+        let inside = d.short.join(d.dir.strip_prefix(&d.root).unwrap()).join("a.txt");
+        assert!(crate::fastcopy::transfer(Transfer::Copy, &[top.to_path_buf()], &d.short, quiet_tracker()).unwrap());
+        assert_eq!(std::fs::read(&inside).unwrap(), b"long");
+        let moved = d.root.join("moved");
+        std::fs::create_dir(&moved).unwrap();
+        assert!(crate::fastcopy::transfer(Transfer::Move, &[top.to_path_buf()], &moved, quiet_tracker()).unwrap());
+        assert!(!top.exists() && moved.join(d.dir.strip_prefix(&d.root).unwrap()).join("a.txt").exists());
+    }
+
+    /// The engine deleted such an item for good and called it recycled. The items go to the user's own bin and are taken out of it
+    /// again by the undo's own way.
+    #[test]
+    fn a_long_path_is_recycled_and_never_deleted_for_good() {
+        if guard::not_run_without_shell("fileops::tests::a_long_path_is_recycled_and_never_deleted_for_good") {
+            return;
+        }
+        let d = Deep::new("long-recycle");
+        let file = d.dir.join("a.txt");
+        let top = d.dir.ancestors().find(|p| p.parent() == Some(&d.root)).unwrap().to_path_buf();
+        // held by a program: said as that, for the file and for the folder it is in
+        let open = std::fs::File::options().read(true).share_mode(1).open(&file).unwrap();
+        for item in [&file, &top] {
+            let e = delete_tracked(std::slice::from_ref(item), false, quiet_tracker()).unwrap_err();
+            let no_way = e.downcast_ref::<NotRecycled>().is_some_and(|n| n.left[0].1 == NotBinned::TooLong);
+            assert!(no_way || e.is::<HeldSkipped>(), "{e:?}");
+        }
+        drop(open);
+        // the file itself, then the short folder that holds it
+        for item in [&file, &top] {
+            let t = quiet_tracker();
+            let r = delete_tracked(std::slice::from_ref(item), false, t.clone());
+            let results = t.results.lock().unwrap().clone();
+            match r {
+                Ok(true) => {
+                    assert!(!item.exists());
+                    assert_eq!(results.len(), 1, "gone without being in the bin");
+                    assert_eq!(crate::recycle::restore_moved(&results, &|| false).done, 1);
+                }
+                // (a drive whose bin our own way does not use: left where it is)
+                r => assert!(r.unwrap_err().is::<NotRecycled>() && results.is_empty()),
+            }
+            assert_eq!(std::fs::read(&file).unwrap(), b"long");
+        }
+    }
+
+    #[test]
+    fn a_long_path_the_bin_does_not_take_never_reaches_the_engine() {
+        let d = Deep::new("long-refused");
+        let top = d.dir.ancestors().find(|p| p.parent() == Some(&d.root)).unwrap().to_path_buf();
+        // a folder whose name ends in a space, with a long path under it: a plain listing does not find that folder
+        let spaced = d.root.join("t");
+        std::fs::create_dir_all(crate::wide::verbatim(&spaced).join("e ").join("q".repeat(250))).unwrap();
+        // what cannot be looked at is not given to the engine either
+        let gone = d.root.join("gone");
+        let (fits, e) = recycle_long(&[d.short.clone(), top.clone(), spaced.clone(), gone.clone()], &quiet_tracker(), &|_| Some(Left::NotSure));
+        assert_eq!(fits, [d.short.clone()]);
+        let left = vec![(top, NotBinned::TooLong), (spaced, NotBinned::TooLong), (gone, NotBinned::Os(2))];
+        assert_eq!(e.unwrap().downcast::<NotRecycled>().unwrap(), NotRecycled { left });
+    }
+
+    /// The pass that asks has no sparing sink: a path that became too long since the delete began must not reach it.
+    #[test]
+    fn a_path_that_became_too_long_does_not_reach_the_pass_that_asks() {
+        let d = Deep::new("long-later");
+        let t = quiet_tracker();
+        let asked = AtomicBool::new(false);
+        let r = recycle_asking(std::slice::from_ref(&d.short), &t, |items, ask| {
+            if ask {
+                asked.store(true, Ordering::Relaxed);
+            } else {
+                std::fs::create_dir_all(crate::wide::verbatim(&d.short).join("q".repeat(250))).unwrap();
+                t.unrecyclable.lock().unwrap().extend_from_slice(items);
+            }
+            Ok(true)
+        });
+        assert!(!asked.load(Ordering::Relaxed), "the engine got it");
+        assert_eq!(r.unwrap_err().downcast::<NotRecycled>().unwrap().left, [(d.short.clone(), NotBinned::TooLong)]);
+    }
+
+    /// Items whose names end in a dot, each beside the one Windows takes its plain path for, which nobody selected.
+    struct Twins {
+        root: PathBuf,
+        selected: [PathBuf; 3],
+    }
+
+    impl Twins {
+        fn new(name: &str) -> Twins {
+            let root = scratch(name);
+            for (file, body) in [(r"data.\s.txt", "selected"), (r"data\t.txt", "sibling"), ("a.txt.", "selected"), ("a.txt", "sibling"), (r"p.\x.txt", "selected"), (r"p\x.txt", "sibling")] {
+                let file = crate::wide::verbatim(&root.join(file));
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, body).unwrap();
+            }
+            let selected = ["data.", "a.txt.", r"p.\x.txt"].map(|n| root.join(n));
+            Twins { root, selected }
+        }
+
+        fn left(&self) -> Vec<&PathBuf> {
+            self.selected.iter().filter(|p| crate::wide::verbatim(p).exists()).collect()
+        }
+
+        fn siblings_are_whole(&self) -> bool {
+            [r"data\t.txt", "a.txt", r"p\x.txt"].iter().all(|n| std::fs::read(crate::wide::verbatim(&self.root.join(n))).is_ok_and(|b| b == b"sibling"))
+        }
+    }
+
+    impl Drop for Twins {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(crate::wide::verbatim(&self.root));
+        }
+    }
+
+    #[test]
+    fn the_engine_is_not_given_an_item_windows_reads_as_another() {
+        let d = Twins::new("twins-item");
+        ensure_com();
+        for p in &d.selected {
+            assert!(item(p).unwrap_err().is::<crate::wide::ReadsAsAnother>());
+            assert!(crate::dnd::data_object(std::slice::from_ref(p)).is_err(), "a drag of {p:?}");
+            assert!(crate::shellfolder::id_list(&p.to_string_lossy()).is_err());
+        }
+        // (the name loses its space before the shell is asked)
+        assert!(crate::shellfolder::id_list(&format!("{} ", d.root.join("data").display())).is_err());
+        assert!(item(&d.root.join("data")).is_ok());
+    }
+
+    /// Whatever our own way answers, neither pass of the engine gets them.
+    #[test]
+    fn an_item_windows_reads_as_another_stays_when_our_own_way_does_not_take_it() {
+        let d = Twins::new("twins-stay");
+        let holder = d.root.join("holder");
+        std::fs::create_dir_all(crate::wide::verbatim(&holder).join("in ")).unwrap();
+        let sibling = d.root.join("data");
+        let asked = [&d.selected[..], &[holder, sibling.clone()]].concat();
+        let (fits, e) = recycle_long(&asked, &quiet_tracker(), &|_| Some(Left::NotSure));
+        assert_eq!(fits, [sibling.clone()]);
+        let left = asked[..4].iter().map(|p| (p.clone(), NotBinned::ReadsAsAnother)).collect();
+        assert_eq!(e.unwrap().downcast::<NotRecycled>().unwrap(), NotRecycled { left });
+        // held by a program, no room
+        for why in [|| Left::Failed(std::io::Error::from_raw_os_error(32)), || Left::NoRoom, || Left::Online] {
+            assert_eq!(recycle_long(&asked, &quiet_tracker(), &|_| Some(why())).0, [sibling.clone()]);
+        }
+        // and the pass that asks, for one the first pass set aside
+        assert_eq!(split_for_engine(&asked).1, [sibling]);
+    }
+
+    #[test]
+    fn an_item_windows_reads_as_another_is_deleted_for_good_and_the_other_stays() {
+        let ours = |p: &[PathBuf]| delete_tracked(p, true, quiet_tracker());
+        let parallel = |p: &[PathBuf]| crate::fastdelete::delete_permanent(p, quiet_tracker(), 2);
+        for (name, delete) in [("engine", &ours as &dyn Fn(&[PathBuf]) -> anyhow::Result<bool>), ("fast", &parallel)] {
+            let d = Twins::new(&format!("twins-delete-{name}"));
+            // (no shell first: the engine must have nothing to do with it)
+            let r = guard::with_no_shell(|| delete(&d.selected));
+            assert!(d.siblings_are_whole(), "{name}: an item nobody selected was deleted");
+            assert!(r.unwrap() && d.left().is_empty(), "{name}");
+        }
+        // inside a selected folder, beside its twin
+        let d = Twins::new("twins-delete-inside");
+        assert!(crate::fastdelete::delete_permanent(std::slice::from_ref(&d.root), quiet_tracker(), 2).unwrap());
+        assert!(!d.root.exists());
+    }
+
+    #[test]
+    fn an_item_windows_reads_as_another_is_renamed_and_named_back() {
+        let d = Twins::new("twins-rename");
+        let dot = &d.selected[0];
+        assert!(rename(dot, "x").unwrap());
+        assert!(d.siblings_are_whole() && std::fs::read(d.root.join(r"x\s.txt")).unwrap() == b"selected");
+        // (what the undo of it asks for)
+        assert!(rename(&d.root.join("x"), "data.").unwrap());
+        assert!(d.siblings_are_whole() && d.left().len() == 3);
+        assert!(rename(dot, "data").is_err(), "the other has that name");
+        assert!(d.siblings_are_whole() && d.left().len() == 3);
+    }
+
+    /// Refused before the engine is asked for: what it does with a `p.` beside a `p` inside a folder is not known to be right.
+    #[test]
+    fn a_folder_holding_an_item_windows_reads_as_another_is_not_copied_or_moved_by_the_engine() {
+        let d = Twins::new("twins-transfer");
+        let to = scratch("twins-transfer-to");
+        for kind in [Transfer::Copy, Transfer::Move] {
+            let e = guard::with_no_shell(|| transfer_tracked(kind, std::slice::from_ref(&d.root), &to, quiet_tracker())).unwrap_err();
+            assert!(e.is::<crate::wide::ReadsAsAnother>(), "{e:?}");
+        }
+        assert!(d.siblings_are_whole() && d.left().len() == 3);
+        let _ = std::fs::remove_dir_all(&to);
+    }
+
+    #[test]
+    fn an_item_windows_reads_as_another_is_not_the_folder_beside_it() {
+        let d = Twins::new("twins-own-folder");
+        let (dot, plain) = (&d.selected[0], d.root.join("data"));
+        assert!(refuse_into_own_folder(std::slice::from_ref(dot), &plain.join("new")).is_ok());
+        assert!(refuse_into_own_folder(std::slice::from_ref(&plain), &dot.join("new")).is_ok());
+        // back into itself through a junction
+        let link = d.root.join("link");
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&d.root).output().unwrap();
+        assert!(made.status.success());
+        let r = refuse_into_own_folder(std::slice::from_ref(dot), &link.join("data.").join("new"));
+        std::fs::remove_dir(&link).unwrap();
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn a_long_path_another_program_holds_is_asked_about_and_tried_again() {
+        let d = Deep::new("long-held");
+        let file = d.dir.join("a.txt");
+        let tries = std::sync::atomic::AtomicU32::new(0);
+        let mut t = Tracker::new(Box::new(|_, _, _| {}), Default::default());
+        let held = file.clone();
+        t.in_use = Some(Box::new(move |items, _| items == [held.clone()]));
+        let own = |_: &Path| (tries.fetch_add(1, Ordering::Relaxed) == 0).then(|| Left::Failed(std::io::Error::from_raw_os_error(32)));
+        assert!(recycle_long(std::slice::from_ref(&file), &t, &own).1.is_none());
+        assert_eq!(tries.load(Ordering::Relaxed), 2);
     }
 
     #[test]

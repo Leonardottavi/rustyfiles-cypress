@@ -118,8 +118,10 @@ pub fn helper_main(args: &[String]) -> i32 {
 }
 
 /// One item: a file (its read-only mark taken off first), a link (the link itself, never what it points at) or a folder with what is in it.
+/// Reached [`as_written`](crate::wide::as_written): by the plain path `x.` deleted the `x` beside it, and `.. ` the folder above.
 #[cfg(windows)]
 fn delete_one(p: &Path) -> std::io::Result<()> {
+    let p = &crate::wide::as_written(p);
     let meta = std::fs::symlink_metadata(p)?;
     let ft = meta.file_type();
     if ft.is_symlink() {
@@ -155,6 +157,38 @@ mod tests {
         assert!(!is_direct_child(Path::new(r"C:\Users\Public\Desktop\..\Documents"), Path::new(PUB)));
         assert!(!is_direct_child(Path::new(r"C:\Users\Public\Desktop\.."), Path::new(PUB)));
         assert!(!is_direct_child(Path::new(r"C:\Windows\System32\a.dll"), Path::new(PUB)));
+    }
+
+    /// Runs with administrator rights, so a delete that takes the item beside the chosen one is not stopped by anything.
+    #[test]
+    fn an_item_windows_reads_as_another_is_deleted_and_the_other_stays() {
+        let as_written = crate::wide::as_written;
+        let root = std::env::temp_dir().join(format!("rf-shared-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(as_written(&root));
+        let desktop = root.join("desktop");
+        let put = |file: &str, body: &str| {
+            let file = as_written(&desktop.join(file));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, body).unwrap();
+        };
+        for (chosen, other) in [("a.lnk.", "a.lnk"), ("b.lnk ", "b.lnk"), (r"tools.\x.lnk", r"tools\x.lnk")] {
+            put(chosen, "chosen");
+            put(other, "other");
+        }
+        let locked = as_written(&desktop.join("a.lnk."));
+        let mut perms = std::fs::metadata(&locked).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&locked, perms).unwrap();
+        for name in ["a.lnk.", "b.lnk ", "tools."] {
+            let _ = delete_one(&desktop.join(name));
+        }
+        let there = |n: &str| std::fs::read(as_written(&desktop.join(n))).ok();
+        for (chosen, other) in [("a.lnk.", "a.lnk"), ("b.lnk ", "b.lnk"), (r"tools.\x.lnk", r"tools\x.lnk")] {
+            assert_eq!((there(chosen), there(other).as_deref()), (None, Some(&b"other"[..])), "{chosen:?}");
+        }
+        // (Windows reads `.. ` as the folder above, with everything in it)
+        assert!(delete_one(&desktop.join(".. ")).is_err() && there("a.lnk").is_some());
+        let _ = std::fs::remove_dir_all(as_written(&root));
     }
 
     #[test]

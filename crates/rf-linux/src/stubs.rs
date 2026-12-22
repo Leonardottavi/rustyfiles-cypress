@@ -184,7 +184,7 @@ pub mod compat {
 }
 
 pub mod ctxmenu {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     pub const MAX_DEFERRED: usize = 4;
 
     #[derive(Clone)]
@@ -209,11 +209,31 @@ pub mod ctxmenu {
         pub deferred: Option<u8>,
     }
 
-    #[derive(Clone)]
+    #[derive(Clone, Default)]
     pub struct ExtraItem {
         pub id: u32,
         pub label: String,
         pub enabled: bool,
+        pub checked: bool,
+        pub key: Option<char>,
+        pub icon: Option<ShellIcon>,
+        pub verb: &'static str,
+        pub always: bool,
+        pub main: bool,
+        pub children: Vec<ExtraItem>,
+    }
+
+    impl ExtraItem {
+        pub fn line() -> Self { ExtraItem { label: "-".into(), ..Default::default() } }
+    }
+
+    #[derive(Default)]
+    pub struct Ours {
+        pub rows: Vec<ExtraItem>,
+        pub keep: Option<Box<dyn Fn(&ShellItem) -> bool + Send>>,
+        pub look_inside: bool,
+        pub may_open: Option<Box<dyn FnOnce() -> bool + Send>>,
+        pub closed: Option<Box<dyn FnOnce() + Send>>,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,17 +273,9 @@ pub mod ctxmenu {
     pub fn invoke_verb(_owner: isize, _target: &ShellTarget, _verb: &str, _screen: (i32, i32)) -> anyhow::Result<()> {
         Ok(())
     }
-    pub fn show_for_items(_owner: isize, _paths: &[PathBuf], _pt: (i32, i32), _extended: bool, _extras: &[ExtraItem]) -> anyhow::Result<MenuOutcome> {
-        Ok(MenuOutcome::Dismissed)
-    }
-    pub fn show_for_one(_owner: isize, _path: &Path, _pt: (i32, i32), _extended: bool, _extras: &[ExtraItem]) -> anyhow::Result<MenuOutcome> {
-        Ok(MenuOutcome::Dismissed)
-    }
-    pub fn show_for_background(_owner: isize, _dir: &Path, _pt: (i32, i32), _extended: bool, _extras: &[ExtraItem]) -> anyhow::Result<MenuOutcome> {
-        Ok(MenuOutcome::Dismissed)
-    }
-    pub fn show_simple(_owner: isize, _pt: (i32, i32), _extras: &[ExtraItem]) -> Option<u32> {
-        None
+    // (no such menu here: rustyfiles' own opens instead)
+    pub fn show(_owner: isize, _target: &ShellTarget, _pt: (i32, i32), _extended: bool, _ours: Ours) -> anyhow::Result<MenuOutcome> {
+        anyhow::bail!("not supported on Linux")
     }
 }
 
@@ -473,6 +485,11 @@ pub mod dock {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
         #[serde(rename_all = "lowercase")]
         pub enum DockEdge { #[default] Bottom, Top, Left, Right }
+        impl DockEdge {
+            pub const fn is_vertical(self) -> bool {
+                matches!(self, DockEdge::Left | DockEdge::Right)
+            }
+        }
         #[derive(Debug, Clone, Copy, Default)]
         pub struct Rect { pub left: i32, pub top: i32, pub right: i32, pub bottom: i32 }
         impl Rect {
@@ -641,7 +658,10 @@ pub mod ftp {
     }
     pub fn list(_url: &str) -> anyhow::Result<Vec<rf_core::Entry>> { anyhow::bail!("FTP not enabled yet") }
     pub fn download(_url: &str, _dest: &Path) -> anyhow::Result<()> { anyhow::bail!("FTP not enabled yet") }
-    pub fn download_into(_url: &str, _is_dir: bool, _dest_dir: &Path) -> std::io::Result<std::path::PathBuf> {
+    pub fn download_checked(_url: &str, _is_dir: bool, _dest_dir: &Path) -> std::io::Result<crate::sftp::Fetched> {
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "FTP not enabled yet"))
+    }
+    pub fn delete_fetched(_url: &str, _arrived: &[(String, bool)]) -> std::io::Result<()> {
         Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "FTP not enabled yet"))
     }
     pub fn upload(_src: &Path, _url: &str) -> anyhow::Result<()> { anyhow::bail!("FTP not enabled yet") }
@@ -794,6 +814,16 @@ pub mod localized {
     pub fn folder_label(p: &Path, _attrs: Option<u32>) -> Option<std::sync::Arc<str>> { crate::gvfs::mount_label(p).map(Into::into) }
     pub fn label_if_known(p: &Path) -> Option<std::sync::Arc<str>> { crate::gvfs::mount_label(p).map(Into::into) }
     pub fn warm<I: IntoIterator<Item = PathBuf>>(_dirs: I) -> usize { 0 }
+}
+
+// (no other program's code runs in the menus here)
+pub mod menu_guard {
+    use std::path::Path;
+    pub fn set_folder(_settings: &Path) {}
+    pub fn check() {}
+    pub fn is_off() -> bool { false }
+    pub fn bring_back() {}
+    pub fn finish() {}
 }
 
 pub mod menu_theme {
@@ -1237,6 +1267,11 @@ pub mod shell_switch {
     pub fn set(_guard: &Path, _on: bool) -> anyhow::Result<()> { Ok(()) }
     pub fn guard_next_to(_exe: &Path) -> Option<PathBuf> { None }
     pub fn has_shell_app_runtime() -> bool { false }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum FallbackReason { SafeMode, UserSkip, Panic, SelfTestFailed, UserExit, Escape, CrashLoop }
+    pub fn fallback_to_tell() -> Option<FallbackReason> { None }
+    pub fn fallback_told() {}
 }
 
 pub mod shell_window {
@@ -1412,6 +1447,19 @@ pub mod sysparams {
     pub fn client_area_animation() -> bool { true }
     pub fn snap_to_default_button() -> bool { false }
     pub fn put_pointer_in(_hwnd: isize, _x: i32, _y: i32) -> bool { false }
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct ContrastColors {
+        pub window: u32,
+        pub text: u32,
+        pub disabled_text: u32,
+        pub highlight: u32,
+        pub highlight_text: u32,
+    }
+    pub const CONTRAST_KEYS: [&str; 2] = ["", ""];
+    pub const TEXT_SCALE_KEY: &str = "";
+    pub fn contrast_colors() -> Option<ContrastColors> { None }
+    pub fn reread_text_scale() -> bool { false }
+    pub fn text_scale() -> f32 { 1.0 }
 }
 
 pub mod sysstatus {}
@@ -1921,13 +1969,15 @@ pub mod remote {
     pub fn download_checked(url: &str, is_dir: bool, dest_dir: &Path, stop: &dyn Fn() -> bool) -> std::io::Result<sftp::Fetched> {
         if is_sftp(url) { sftp::download_checked(url, is_dir, dest_dir, stop) } else { Err(unsupported()) }
     }
+    pub fn delete_fetched(url: &str, is_dir: bool, _arrived: &[(String, bool)]) -> std::io::Result<()> { delete(url, is_dir) }
     pub fn list(url: &str) -> std::io::Result<Vec<rf_core::Entry>> { if is_sftp(url) { sftp::list(url) } else { Err(unsupported()) } }
     pub fn upload_tree_as(local: &Path, dir_url: &str, name: &str) -> std::io::Result<()> {
         if is_sftp(dir_url) { sftp::upload_tree_as(local, dir_url, name) } else { Err(unsupported()) }
     }
-    // (as rf-win's remote.rs: an SFTP server tells names apart by case, an FTP server does not)
+    // (as rf-win's remote.rs: an SFTP server tells names apart by case and by dots and spaces at their end, an FTP server may not)
     pub fn same_name(dir_url: &str, a: &str, b: &str) -> bool {
-        if is_sftp(dir_url) { a == b } else { a.to_lowercase() == b.to_lowercase() }
+        let key = |n: &str| n.trim_end_matches(['.', ' ']).to_lowercase();
+        if is_sftp(dir_url) { a == b } else { key(a) == key(b) }
     }
     pub fn kept_name(name: &str, is_dir: bool, taken: &dyn Fn(&str) -> bool) -> String {
         let (stem, ext) = match name.rfind('.') {

@@ -34,8 +34,7 @@
 //! panel, the tooltip, the reordering and the keyboard can be looked at with no tray host and no real program. Off unless set. Clicks on
 //! the invented icons are only logged (counts, never anything of a user's), except that a left click on the first one counts a message
 //! and so changes its tip and colour, which shows that an update from the host reaches the strip. `RUSTYFILES_TRAY_FAKE_FOCUS_MS=<n>`
-//! (fake mode only) moves the keyboard to the strip `n` ms after the dock started, so that the keyboard can be tried before a key is
-//! wired to do it.
+//! (fake mode only) moves the keyboard to the strip `n` ms after the dock started.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};

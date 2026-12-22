@@ -29,3 +29,10 @@ BEGIN
     VALUE "Translation", 0x041F, 0x04B0
   END
 END
+
+// The program's manifest: GPUI's own (rf-gpui, gpui_platform_windows/resources/gpui.manifest.xml) with longPathAware added, so that
+// Windows' own file calls take paths over 260 characters where the PC allows them (LongPathsEnabled). GPUI's library always links
+// its manifest as id 1 in English and the linker refuses a second one under the same name and language; this one is language
+// neutral, which is the one Windows looks for first. When GPUI's manifest changes, this copy has to follow.
+LANGUAGE 0, 0
+1 24 "assets/rustyfiles.manifest"

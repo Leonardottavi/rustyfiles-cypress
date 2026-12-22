@@ -83,13 +83,27 @@ fn rotate_by_tag(path: &Path, clockwise: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn rotate_pixels(path: &Path, clockwise: bool) -> anyhow::Result<()> {
-    let tmp: PathBuf = {
+/// Creates an empty file beside `path` for the turned picture, under a name nothing has yet: a file already there may be the only copy
+/// of a picture, left by a swap that failed ([`swap_in`]), and is neither written over nor removed.
+fn new_tmp(path: &Path) -> std::io::Result<PathBuf> {
+    let mut n = 1;
+    loop {
         let mut name = path.file_name().unwrap_or_default().to_os_string();
-        name.push(".rf-rotate.tmp");
-        path.with_file_name(name)
-    };
-    let res = (|| -> anyhow::Result<()> {
+        name.push(if n == 1 { ".rf-rotate.tmp".to_string() } else { format!(".rf-rotate-{n}.tmp") });
+        let tmp = path.with_file_name(name);
+        match std::fs::File::create_new(&tmp) {
+            Ok(_) => return Ok(tmp),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn rotate_pixels(path: &Path, clockwise: bool) -> anyhow::Result<()> {
+    // set once this call has made its file: an error before that has nothing to remove
+    let mut made: Option<PathBuf> = None;
+    let res = (|| -> anyhow::Result<PathBuf> {
+        let tmp;
         unsafe {
             let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let src = wide(path);
@@ -111,6 +125,8 @@ fn rotate_pixels(path: &Path, clockwise: bool) -> anyhow::Result<()> {
             let _ = frame.GetResolution(&mut dx, &mut dy);
 
             let stream = f.CreateStream()?;
+            tmp = new_tmp(path)?;
+            made = Some(tmp.clone());
             let tw = wide(&tmp);
             stream.InitializeFromFilename(PCWSTR(tw.as_ptr()), GENERIC_WRITE.0)?;
             let enc = f.CreateEncoder(&container, std::ptr::null())?;
@@ -129,20 +145,46 @@ fn rotate_pixels(path: &Path, clockwise: bool) -> anyhow::Result<()> {
             fe.Commit()?;
             enc.Commit()?;
         }
-        Ok(())
+        Ok(tmp)
     })();
-    if let Err(e) = res {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
+    let tmp = match res {
+        Ok(tmp) => tmp,
+        Err(e) => {
+            if let Some(tmp) = made {
+                let _ = std::fs::remove_file(tmp);
+            }
+            return Err(e);
+        }
+    };
     // everything was released above: swap the finished file in (keeps attributes / ACLs)
-    let (pw, tw) = (wide(path), wide(&tmp));
-    let r = unsafe { ReplaceFileW(PCWSTR(pw.as_ptr()), PCWSTR(tw.as_ptr()), PCWSTR::null(), REPLACEFILE_IGNORE_MERGE_ERRORS, None, None) };
-    if let Err(e) = r {
-        let _ = std::fs::remove_file(&tmp);
-        anyhow::bail!(crate::tr::tr("Resim değiştirilemedi: {error}").replace("{error}", &e.to_string()));
+    swap_in(path, &tmp, |path, tmp| {
+        let (pw, tw) = (wide(path), wide(tmp));
+        unsafe { ReplaceFileW(PCWSTR(pw.as_ptr()), PCWSTR(tw.as_ptr()), PCWSTR::null(), REPLACEFILE_IGNORE_MERGE_ERRORS, None, None) }
+    })
+}
+
+/// Puts the finished picture `tmp` in the place of `path` with `replace` (`ReplaceFileW`). WHY a failure is looked at before `tmp`
+/// goes: without a backup name Windows can fail when the original is already gone (error 1176, ERROR_UNABLE_TO_MOVE_REPLACEMENT),
+/// and `tmp` is then the only copy of the user's picture. It takes the original's name; if that fails too, it stays where it is and
+/// the error says where.
+fn swap_in(path: &Path, tmp: &Path, replace: impl FnOnce(&Path, &Path) -> windows::core::Result<()>) -> anyhow::Result<()> {
+    let Err(e) = replace(path, tmp) else { return Ok(()) };
+    match path.symlink_metadata() {
+        Ok(_) => {
+            let _ = std::fs::remove_file(tmp);
+            anyhow::bail!(crate::tr::tr("Resim değiştirilemedi: {error}").replace("{error}", &e.to_string()));
+        }
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound && std::fs::rename(tmp, path).is_ok() => {
+            log::warn!("rotate: {} was gone after a failed replace ({e}); the turned picture took its name", path.display());
+            Ok(())
+        }
+        // (also when the original cannot be looked at, on a share that went away: it may be gone)
+        Err(_) => anyhow::bail!(
+            crate::tr::tr("Resim değiştirilemedi: {error}. Döndürülmüş resim burada duruyor: {path}")
+                .replace("{error}", &e.to_string())
+                .replace("{path}", &tmp.display().to_string())
+        ),
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -159,6 +201,72 @@ mod tests {
         assert_eq!(next_orientation(1, true), 6);
         assert_eq!(next_orientation(1, false), 8);
         assert_eq!(next_orientation(next_orientation(5, true), false), 5);
+    }
+
+    /// A folder with a picture and its turned copy, as they are just before the swap.
+    fn before_swap(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("rf-rotate-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (p, tmp) = (dir.join("t.png"), dir.join("t.png.rf-rotate.tmp"));
+        std::fs::write(&p, b"original").unwrap();
+        std::fs::write(&tmp, b"turned").unwrap();
+        (dir, p, tmp)
+    }
+
+    fn unable_to_move_replacement() -> windows::core::Error {
+        windows::Win32::Foundation::ERROR_UNABLE_TO_MOVE_REPLACEMENT.to_hresult().into()
+    }
+
+    /// Error 1176: Windows has already removed the original, and the turned copy is the only picture left.
+    #[test]
+    fn a_swap_that_lost_the_original_puts_the_turned_picture_in_its_place() {
+        let (dir, p, tmp) = before_swap("lost");
+        let r = swap_in(&p, &tmp, |p, _| {
+            std::fs::remove_file(p).unwrap();
+            Err(unable_to_move_replacement())
+        });
+        assert_eq!(std::fs::read(&p).ok().as_deref(), Some(&b"turned"[..]));
+        assert!(r.is_ok() && !tmp.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same with the turned copy held by another program (a virus scanner), so that it cannot be renamed either: it stays,
+    /// and the error says where.
+    #[test]
+    fn a_turned_picture_that_cannot_be_renamed_is_kept_and_named() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (dir, p, tmp) = before_swap("held");
+        // (reading is shared, renaming and deleting are not)
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&tmp).unwrap();
+        let r = swap_in(&p, &tmp, |p, _| {
+            std::fs::remove_file(p).unwrap();
+            Err(unable_to_move_replacement())
+        });
+        drop(held);
+        assert_eq!(std::fs::read(&tmp).ok().as_deref(), Some(&b"turned"[..]));
+        assert!(r.unwrap_err().to_string().contains("t.png.rf-rotate.tmp"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_swap_that_kept_the_original_leaves_only_the_original() {
+        let (dir, p, tmp) = before_swap("kept");
+        let r = swap_in(&p, &tmp, |_, _| Err(unable_to_move_replacement()));
+        assert!(r.is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), b"original");
+        assert!(!tmp.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A swap that lost the original can leave the turned picture under the temporary name ([`swap_in`]). Rotating the picture again
+    /// fails, its file being gone, and must not take that last copy with it.
+    #[test]
+    fn a_second_rotate_keeps_the_copy_the_first_one_left() {
+        let (dir, p, tmp) = before_swap("again");
+        std::fs::remove_file(&p).unwrap();
+        assert!(rotate(&p, true).is_err());
+        assert_eq!(std::fs::read(&tmp).ok().as_deref(), Some(&b"turned"[..]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A JPEG made with WIC: rotating changes only the orientation tag (pixels untouched).
@@ -235,6 +343,13 @@ mod tests {
         let oh = i32::from_le_bytes(out[22..26].try_into().unwrap()).abs();
         assert_eq!((ow, oh), (2, 3));
         assert!(!dir.join("t.bmp.rf-rotate.tmp").exists());
+
+        // a file that already has the temporary name is not this rotation's: it is neither written over nor removed
+        let kept = dir.join("t.bmp.rf-rotate.tmp");
+        std::fs::write(&kept, b"kept").unwrap();
+        rotate(&p, false).unwrap();
+        assert_eq!(std::fs::read(&kept).ok().as_deref(), Some(&b"kept"[..]));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "the picture and the kept file");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

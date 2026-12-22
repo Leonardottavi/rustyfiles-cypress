@@ -1801,6 +1801,8 @@ impl CcView {
             crate::liquid::switch_track(id, &look.theme, power == RadioPower::On, power == RadioPower::Disabled, move |_, cx| {
                 let _ = me.update(cx, |this, cx| this.press_radio(kind, cx));
             })
+            // the switch is named after its heading, for a screen reader
+            .aria_label(SharedString::from(title.clone()))
         });
         h_flex()
             .h(px(cc_model::DETAIL_HEAD_H))

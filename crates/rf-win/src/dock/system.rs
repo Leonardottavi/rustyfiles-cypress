@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::band::{AppBarCalls, Applied, Band, MAX_REGISTER_TRIES, TrayId, announcement_is_restart};
-use super::layout::{DockEdge, Rect, placement_area_on_edge};
+use super::layout::{DockEdge, Rect, edge_axes, from_edge_axes, placement_area_on_edge};
 use crate::shellhost::ShellMode;
 use crate::shellhost::watch::{Cause, ModeWatch, Seen, SystemLook};
 
@@ -300,8 +300,18 @@ impl BandRecovery {
     }
 }
 
+/// The edge a band belongs to, from its rectangle alone: a wide one is the bottom's, a tall one that of the side it is nearer to. Pure.
+fn band_edge(band: Rect, monitor: Rect) -> DockEdge {
+    if band.width() >= band.height() {
+        DockEdge::Bottom
+    } else if band.left + band.right < monitor.left + monitor.right {
+        DockEdge::Left
+    } else {
+        DockEdge::Right
+    }
+}
+
 fn band_missing(info: MonitorInfo, edge: DockEdge, thickness: i32) -> bool {
-    use super::layout::edge_axes;
     let screen = edge_axes(info.rect, edge);
     let work = edge_axes(info.work, edge);
     thickness > 0 && screen.bottom - work.bottom < thickness
@@ -487,7 +497,7 @@ impl DockSystem {
         let shared = self.shared.lock().unwrap_or_else(|p| p.into_inner());
         let band = edge_band().or(shared.band).or(own_band());
         // The active band may still belong to the previous edge during a change.
-        let edge = band.map_or(shared.edge, |b| if b.width() < b.height() { DockEdge::Right } else { DockEdge::Bottom });
+        let edge = band.map_or(shared.edge, |b| band_edge(b, m.rect));
         Some((m, placement_area_on_edge(m.work, band, m.rect, edge)))
     }
 
@@ -836,21 +846,13 @@ fn secondary_taskbars() -> Vec<Rect> {
 /// stands across that monitor (its rectangle, shown or slid away, overlaps it along the edge). Any other cut (another program's
 /// toolbar) is kept. Pure.
 fn untrim_autohidden(asked: Rect, got: Rect, bars: &[Rect], edge: DockEdge) -> Rect {
-    let across = |b: &Rect| match edge {
-        DockEdge::Bottom => b.left < asked.right && b.right > asked.left && b.right - b.left >= (asked.right - asked.left) / 2,
-        DockEdge::Right => b.top < asked.bottom && b.bottom > asked.top && b.bottom - b.top >= (asked.bottom - asked.top) / 2,
-    };
-    let (cut, thick): (i32, fn(&Rect) -> i32) = match edge {
-        DockEdge::Bottom => (asked.bottom - got.bottom, |b| b.bottom - b.top),
-        DockEdge::Right => (asked.right - got.right, |b| b.right - b.left),
-    };
-    if cut <= 0 || !bars.iter().any(|b| across(b) && (thick(b) - cut).abs() <= 1) {
+    let (whole, offered) = (edge_axes(asked, edge), edge_axes(got, edge));
+    let cut = whole.bottom - offered.bottom;
+    let held = |b: Rect| b.left < whole.right && b.right > whole.left && b.width() >= whole.width() / 2 && (b.height() - cut).abs() <= 1;
+    if cut <= 0 || !bars.iter().any(|b| held(edge_axes(*b, edge))) {
         return got;
     }
-    match edge {
-        DockEdge::Bottom => Rect::new(got.left, got.top, got.right, asked.bottom),
-        DockEdge::Right => Rect::new(got.left, got.top, asked.right, got.bottom),
-    }
+    from_edge_axes(Rect { bottom: whole.bottom, ..offered }, edge)
 }
 
 struct RealBar {
@@ -863,6 +865,16 @@ struct RealBar {
 impl RealBar {
     fn home(hwnd: windows::Win32::Foundation::HWND, edge: DockEdge) -> RealBar {
         RealBar { hwnd, edge, other: false }
+    }
+
+    /// Our edge as the toolbar messages name it.
+    fn side(&self) -> u32 {
+        use windows::Win32::UI::Shell::{ABE_BOTTOM, ABE_LEFT, ABE_RIGHT};
+        match self.edge {
+            DockEdge::Bottom => ABE_BOTTOM,
+            DockEdge::Left => ABE_LEFT,
+            DockEdge::Right => ABE_RIGHT,
+        }
     }
 
     fn note(&self, held: bool) {
@@ -891,10 +903,7 @@ impl AppBarCalls for RealBar {
 
     fn query(&mut self, edge: Rect) -> Rect {
         let mut d = bar_data(self.hwnd);
-        d.uEdge = match self.edge {
-            DockEdge::Bottom => windows::Win32::UI::Shell::ABE_BOTTOM,
-            DockEdge::Right => windows::Win32::UI::Shell::ABE_RIGHT,
-        };
+        d.uEdge = self.side();
         d.rc = windows::Win32::Foundation::RECT { left: edge.left, top: edge.top, right: edge.right, bottom: edge.bottom };
         unsafe { bar_message(windows::Win32::UI::Shell::ABM_QUERYPOS, &mut d) };
         let got = rect_of(d.rc);
@@ -910,10 +919,7 @@ impl AppBarCalls for RealBar {
 
     fn set_pos(&mut self, rc: Rect) {
         let mut d = bar_data(self.hwnd);
-        d.uEdge = match self.edge {
-            DockEdge::Bottom => windows::Win32::UI::Shell::ABE_BOTTOM,
-            DockEdge::Right => windows::Win32::UI::Shell::ABE_RIGHT,
-        };
+        d.uEdge = self.side();
         d.rc = windows::Win32::Foundation::RECT { left: rc.left, top: rc.top, right: rc.right, bottom: rc.bottom };
         unsafe { bar_message(windows::Win32::UI::Shell::ABM_SETPOS, &mut d) };
     }
@@ -1559,6 +1565,23 @@ mod tests {
         assert_eq!(untrim_autohidden(mon, offered, &[Rect::new(0, 1392, 2560, 1440)], DockEdge::Bottom), offered);
         // nothing cut: as offered
         assert_eq!(untrim_autohidden(mon, mon, &[Rect::new(-2560, 1392, 0, 1440)], DockEdge::Bottom), mon);
+    }
+
+    /// While the dock changes sides the band that is there may still be the old edge's; taken for the other side's, the islands jump there.
+    #[test]
+    fn a_tall_band_belongs_to_its_nearer_edge() {
+        let mon = Rect::new(-1920, 100, 0, 1180);
+        let edge = |l, t, r, b| band_edge(Rect::new(l, t, r, b), mon);
+        assert_eq!(edge(-1920, 100, -1840, 1180), DockEdge::Left);
+        assert_eq!(edge(-1872, 100, -1792, 1180), DockEdge::Left, "beside a taskbar on the left");
+        assert_eq!(edge(-80, 100, 0, 1180), DockEdge::Right);
+        assert_eq!(edge(-1920, 1100, 0, 1180), DockEdge::Bottom);
+        // the empty strips of a dock that reserves nothing
+        assert_eq!([edge(-1920, 100, -1920, 1180), edge(0, 100, 0, 1180), edge(-1920, 1180, 0, 1180)], [DockEdge::Left, DockEdge::Right, DockEdge::Bottom]);
+        // a taskbar that hides itself on the left of a second monitor does not push the band off that monitor's edge
+        let offered = Rect { left: -1872, ..mon };
+        assert_eq!(untrim_autohidden(mon, offered, &[Rect::new(-1968, 100, -1920, 1180)], DockEdge::Left), mon);
+        assert_eq!(untrim_autohidden(mon, offered, &[], DockEdge::Left), offered);
     }
 
     #[test]

@@ -206,6 +206,9 @@ fn chip(p: &Palette, id: &'static str, label: &str, on: bool) -> Stateful<Div> {
     let over = if on { p.accent.opacity(0.2) } else { p.pressed };
     div()
         .id(id)
+        .role(Role::RadioButton)
+        .aria_label(label.to_string())
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
         .h(px(28.))
         .px_3()
         .flex()
@@ -219,6 +222,7 @@ fn chip(p: &Palette, id: &'static str, label: &str, on: bool) -> Stateful<Div> {
         .font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL })
         .cursor_pointer()
         .tab_index(0)
+        .focus_visible(p.focus_ring())
         .hover(move |s| s.bg(over))
         .child(label.to_string())
 }
@@ -1154,11 +1158,13 @@ fn symbol(id: &str) -> L {
 }
 
 /// A button of a store card. `primary` is the card's one main action (accent filled); the others are quiet. Tab reaches it, and
-/// the focus ring shows where it stands (the plain `button` has none).
+/// the focus ring shows where it stands.
 fn action(id: impl Into<ElementId>, p: &Palette, label: impl Into<SharedString>, primary: bool, run: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
-    let ring = p.text;
+    let label: SharedString = label.into();
     let base = div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
         .h(px(32.))
         .px_4()
         .flex()
@@ -1170,15 +1176,14 @@ fn action(id: impl Into<ElementId>, p: &Palette, label: impl Into<SharedString>,
         .text_sm()
         .cursor_pointer()
         .tab_index(0)
-        .focus_visible(move |s| s.border_color(ring))
-        .active(|s| s.opacity(0.8));
+        .focus_visible(p.focus_ring());
     let base = if primary {
         let accent = p.accent;
-        base.bg(accent).border_color(accent).text_color(p.accent_text).font_weight(FontWeight::MEDIUM).hover(|s| s.opacity(0.9))
+        base.bg(accent).border_color(accent).text_color(p.accent_text).font_weight(FontWeight::MEDIUM).hover(|s| p.dialog_primary_hover(s)).active(|s| s.bg(p.dialog_colored_button(p.accent, true)))
     } else {
-        base.bg(p.hover).border_color(p.border).hover(|s| s.bg(p.pressed))
+        base.bg(p.hover).border_color(p.border).hover(|s| s.bg(p.pressed)).active(|s| s.bg(p.quiet_pressed()))
     };
-    base.child(label.into()).on_click(move |_, window, cx| run(window, cx)).into_any_element()
+    base.child(label).on_click(move |_, window, cx| run(window, cx)).into_any_element()
 }
 
 /// The small pill of a card: who made it, "Installed", "Experimental".
@@ -1186,7 +1191,7 @@ pub(crate) fn pill(p: &Palette, icon: Option<L>, text: impl Into<SharedString>, 
     let (fg, bg, line) = if tint { (p.accent, p.accent.opacity(0.14), p.accent.opacity(0.0)) } else { (p.text_secondary, p.hover, p.border) };
     h_flex()
         .flex_shrink_0()
-        .h(px(20.))
+        .h(crate::theme::micro_box(20.))
         .px(px(7.))
         .gap_1()
         .items_center()
@@ -1194,10 +1199,10 @@ pub(crate) fn pill(p: &Palette, icon: Option<L>, text: impl Into<SharedString>, 
         .border_1()
         .border_color(line)
         .bg(bg)
-        .text_size(px(11.))
+        .text_size(crate::theme::micro())
         .text_color(fg)
         .whitespace_nowrap()
-        .children(icon.map(|i| Icon::new(i).size(px(11.)).text_color(fg)))
+        .children(icon.map(|i| Icon::new(i).size(crate::theme::micro()).text_color(fg)))
         .child(text.into())
         .into_any_element()
 }
@@ -1335,7 +1340,6 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
             cx.refresh_windows();
         }
     };
-    let ring = p.text;
     // (the part that opens the row: the buttons at its end are beside it, not inside it, so a press on one does not open or close)
     let head = h_flex()
         .id(SharedString::from(format!("addon-row-{id}")))
@@ -1348,7 +1352,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
         .rounded(crate::theme::RADIUS_SM)
         .border_1()
         .border_color(gpui_kit::transparent_black())
-        .focus_visible(move |s| s.border_color(ring))
+        .focus_visible(p.focus_ring())
         .child(Icon::new(if open { L::ChevronDown } else { L::ChevronRight }).size(px(14.)).text_color(p.text_tertiary))
         .child(mark)
         .child(
@@ -1424,11 +1428,18 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
         meta = meta.child(
             h_flex()
                 .id(SharedString::from(format!("addon-source-{id}")))
+                .role(Role::Link)
+                .aria_label(t!("Kaynak kodu"))
+                // (4 px at each side for the focus ring, taken back from the row: the text stays where it was)
+                .px_1()
+                .mx(px(-4.))
+                .rounded(crate::theme::RADIUS_XS)
                 .gap_1()
                 .items_center()
                 .text_color(p.accent)
                 .cursor_pointer()
                 .tab_index(0)
+                .focus_visible(p.focus_ring())
                 .hover(|s| s.underline())
                 .child(Icon::new(L::ExternalLink).size(px(11.)).text_color(p.accent))
                 .child(t!("Kaynak kodu"))

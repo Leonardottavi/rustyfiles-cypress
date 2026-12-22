@@ -9,6 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
+pub use rf_shellguard::machine::Reason as FallbackReason;
+use rf_shellguard::statefile::{LoadStatus, ShellStateFile};
+
 const WINLOGON: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
 
 /// The guard's file name, next to rustyfiles.exe in an installed copy.
@@ -58,12 +61,59 @@ pub fn is_on(guard: &Path) -> bool {
 pub fn set(guard: &Path, on: bool) -> windows::core::Result<()> {
     let key = windows_registry::CURRENT_USER.create(WINLOGON)?;
     if on {
-        key.set_string("Shell", value_for(guard))
+        key.set_string("Shell", value_for(guard))?;
+        // (a file, and this is called from the interface: on a thread of its own)
+        std::thread::spawn(|| {
+            if let Err(e) = forget_fallback(&guard_state()) {
+                log::warn!("shell switch: the last fall-back could not be cleared: {e}");
+            }
+        });
+        Ok(())
     } else {
         match key.get_string("Shell") {
             Ok(v) if v.to_ascii_lowercase().contains(&GUARD_FILE.to_ascii_lowercase()) => key.remove_value("Shell"),
             _ => Ok(()),
         }
+    }
+}
+
+/// Forgets the last fall-back in the guard's state file `path`. Without it the guard would take an old fall-back that was cut off for
+/// its own at the next sign-in and end shell mode again.
+fn forget_fallback(path: &Path) -> std::io::Result<()> {
+    let mut f = ShellStateFile::load(path);
+    // (no write without need: the taskbar's hider writes this file too)
+    if f.status == LoadStatus::Missing || (f.fallback_reason().is_none() && f.crashes().is_empty()) {
+        return Ok(());
+    }
+    f.clear_fallback();
+    f.save(path)
+}
+
+/// The state file of the guard Winlogon starts, looked for as that guard does.
+fn guard_state() -> PathBuf {
+    rf_shellguard::statefile::path_in(&rf_shellguard::paths::state_dir(None, &|k| std::env::var_os(k)))
+}
+
+/// Why the guard gave Explorer back, when the user has not been told yet. Reads files, windows and the registry: not on the
+/// interface's thread.
+pub fn fallback_to_tell() -> Option<FallbackReason> {
+    let f = ShellStateFile::peek(&guard_state());
+    f.fallback_reason()?;
+    // (at sign-in Explorer's process is there before its desktop is)
+    let explorer = explorer_is_shell() || crate::explorer_age_ms().is_some();
+    f.fallback_to_tell(explorer, current().is_some_and(|v| is_ours(&v)))
+}
+
+/// The user has read [`fallback_to_tell`]'s answer. Writes a file: not on the interface's thread.
+pub fn fallback_told() {
+    let path = guard_state();
+    let mut f = ShellStateFile::load(&path);
+    if f.fallback_reason().is_none() {
+        return;
+    }
+    f.set_fallback_told();
+    if let Err(e) = f.save(&path) {
+        log::warn!("shell switch: that the fall-back was explained could not be saved: {e}");
     }
 }
 
@@ -207,6 +257,23 @@ mod tests {
         assert!(names_guard(&value_for(g), g));
         assert!(names_guard(r"c:\users\me\appdata\local\rustyfiles\current\RUSTYFILES-SHELLGUARD.EXE", g));
         assert!(!names_guard("explorer.exe", g));
+    }
+
+    #[test]
+    fn switching_on_forgets_the_last_fall_back() {
+        let dir = std::env::temp_dir().join(format!("rf-shell-switch-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = rf_shellguard::statefile::path_in(&dir);
+        forget_fallback(&path).unwrap();
+        assert!(!path.exists(), "no file is made where there was none");
+        std::fs::write(&path, r#"{"version":1,"crashes":[{"t":1,"up":2}],"fallback_reason":"crash_loop","value_cleared":false,"pending_restore":true}"#).unwrap();
+        assert!(ShellStateFile::peek(&path).unresolved().is_some());
+        forget_fallback(&path).unwrap();
+        let f = ShellStateFile::peek(&path);
+        assert!(f.fallback_reason().is_none() && f.unresolved().is_none() && f.crashes().is_empty());
+        assert!(f.pending_restore(), "the other keys stay");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

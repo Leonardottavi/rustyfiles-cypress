@@ -290,7 +290,7 @@ fn checkbox(id: &'static str, label: &'static str, on: bool, p: &Palette) -> Sta
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(4.))
+                .rounded(theme::RADIUS_XS)
                 .border_1()
                 .border_color(if on { p.accent } else { p.text_tertiary })
                 .when(on, |d| d.bg(p.accent))
@@ -326,7 +326,7 @@ fn button(id: &'static str, label: &'static str, primary: bool, enabled: bool, p
         .when(!primary, |d| d.bg(p.hover))
         .when(enabled && primary, |d| d.cursor_pointer().hover(|s| p.dialog_primary_hover(s)).active(|s| s.bg(p.dialog_colored_button(p.accent, true))))
         .when(enabled && !primary, |d| d.cursor_pointer().hover(|s| s.bg(p.dialog_button_hover())).active(|s| s.bg(p.dialog_button_pressed())))
-        .when(!enabled, |d| d.opacity(0.45))
+        .when(!enabled, |d| d.opacity(theme::DISABLED))
         .child(label)
 }
 
@@ -600,12 +600,8 @@ impl Render for BulkRename {
         v_flex()
             .w(px(720.))
             .h(px(520.))
-            .rounded(px(12.))
+            .map(|d| p.float_card(d))
             .overflow_hidden()
-            .bg(p.card_bg)
-            .border_1()
-            .border_color(p.border)
-            .shadow_lg()
             .text_color(p.text)
             // Escape leaves, as in every other dialog (the inputs keep their other keys; a text
             // menu open over an input takes the first Escape for itself)
@@ -621,6 +617,7 @@ impl Render for BulkRename {
             .child(list)
             .children(errors_box)
             .child(footer)
+            .map(|card| theme::arrive(card, "bulk-rename-in", true))
     }
 }
 

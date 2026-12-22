@@ -163,6 +163,8 @@ pub struct PopupGlass {
     attached: bool,
     /// Failed or never attached: the popup keeps its plain fill and the engine is not asked again.
     gave_up: bool,
+    /// A popup of the Dock: it has the Dock's own fill and tone, and no veil to look after.
+    dock: bool,
 }
 
 impl PopupGlass {
@@ -214,7 +216,9 @@ impl PopupGlass {
         if crate::dock::look::plain() || crate::dock::look::popup_no_glass() {
             return Self::without_glass(hwnd);
         }
-        glassy()
+        let mut glass = glassy();
+        glass.dock = true;
+        glass
     }
 
     /// A popup that never gets glass: it keeps its plain fill and the engine is not asked.
@@ -227,7 +231,7 @@ impl PopupGlass {
         }
         // (a window kept from an earlier glass may still carry its capture exclusion: issue 2125)
         rf_win::glass::lift_leftover_exclusion(hwnd);
-        let mut g = PopupGlass { hwnd, machine: Machine::default(), started: Instant::now(), attached: false, gave_up: true };
+        let mut g = PopupGlass { hwnd, machine: Machine::default(), started: Instant::now(), attached: false, gave_up: true, dock: true };
         g.machine.attach_failed(0);
         g
     }
@@ -237,7 +241,7 @@ impl PopupGlass {
     }
 
     fn start_with_options(hwnd: isize, dark: bool, round: bool, shaped: Option<rf_win::glass::GlassOptions>) -> PopupGlass {
-        let mut g = PopupGlass { hwnd, machine: Machine::default(), started: Instant::now(), attached: false, gave_up: false };
+        let mut g = PopupGlass { hwnd, machine: Machine::default(), started: Instant::now(), attached: false, gave_up: false, dock: false };
         // (respect `RUSTYFILES_NO_BACKDROP` without tying HyperGlass to Windows 11's `DWMWA_SYSTEMBACKDROP_TYPE`, see `dock/backdrop.rs`)
         if hwnd == 0 || !crate::settings::glass_available() {
             g.machine.attach_failed(0);
@@ -276,6 +280,17 @@ impl PopupGlass {
         popup_plain(self.machine.phase, self.started.elapsed().as_millis() as u64)
     }
 
+    /// What an app's popup paints behind its content now: [`panel_fill`], over the glass as dense as its text needs for the picture
+    /// behind (`veil`).
+    pub fn fill(&self, p: &crate::theme::Palette) -> gpui_kit::Hsla {
+        let fallback = self.fallback();
+        let wash = panel_fill(p.dark, fallback);
+        match crate::glass::behind(self.hwnd, p.dark) {
+            Some(under) if !fallback => crate::veil::popup(p, under, wash),
+            _ => wash,
+        }
+    }
+
     /// Nothing more to watch (the glass failed for good).
     pub fn done(&self) -> bool {
         self.gave_up
@@ -286,7 +301,12 @@ impl PopupGlass {
         self.machine.settled()
     }
 
-    /// One look at the engine. True when the popup's picture has to change (its fill appeared or went).
+    /// How long until the next look at the engine ([`tick`](Self::tick)).
+    pub fn next_tick(&self) -> Duration {
+        crate::glass::next_look(self.hwnd, poll_every(self.settled()))
+    }
+
+    /// One look at the engine. True when the popup's picture has to change (its fill appeared, went or follows the picture behind).
     pub fn tick(&mut self) -> bool {
         if self.gave_up || !self.attached {
             return false;
@@ -302,7 +322,8 @@ impl PopupGlass {
             // (a popup never waits for a retry: it has given up above, for good)
             Act::Retry | Act::Nothing => {}
         }
-        before != self.fallback()
+        let veiled = !self.dock && self.settled() && crate::glass::look_behind(self.hwnd);
+        before != self.fallback() || veiled
     }
 
     fn release_glass(&mut self) {
@@ -414,8 +435,8 @@ impl WindowGlass {
         let generation = self.generation;
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                let Ok(shown) = this.update_in(cx, |t, _, _| field(t).shown) else { break };
-                cx.background_executor().timer(poll_every(shown)).await;
+                let Ok(wait) = this.update_in(cx, |t, _, _| crate::glass::next_look(field(t).hwnd, poll_every(field(t).shown))) else { break };
+                cx.background_executor().timer(wait).await;
                 let Ok(go_on) = this.update_in(cx, |t, window, cx| field(t).check(generation, window, cx)) else { break };
                 if !go_on {
                     break;
@@ -448,6 +469,9 @@ impl WindowGlass {
                     crate::glass::set_shown(self.hwnd, true); // the palette thins its washes over the glass
                     window.set_background_appearance(WindowBackgroundAppearance::Transparent);
                     cx.notify();
+                }
+                if crate::glass::look_behind(self.hwnd) {
+                    window.refresh();
                 }
                 true
             }
@@ -503,21 +527,19 @@ pub fn poll_every(settled: bool) -> Duration {
 pub fn watch<T: 'static>(cx: &mut Context<T>, glass: fn(&mut T) -> Option<&mut PopupGlass>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         loop {
-            let Ok((more, settled)) = this.update(cx, |t, cx| match glass(t) {
+            let Ok(wait) = this.update(cx, |t, cx| match glass(t) {
                 Some(g) => {
                     if g.tick() {
                         cx.notify();
                     }
-                    (!g.done(), g.settled())
+                    (!g.done()).then(|| g.next_tick())
                 }
-                None => (false, true),
+                None => None,
             }) else {
                 break;
             };
-            if !more {
-                break;
-            }
-            cx.background_executor().timer(poll_every(settled)).await;
+            let Some(wait) = wait else { break };
+            cx.background_executor().timer(wait).await;
         }
     })
 }

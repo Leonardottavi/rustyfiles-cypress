@@ -155,6 +155,7 @@ fn handle(msg: Msg, cx: &mut App) {
             let settings = crate::settings::Settings::load();
             let explorer_theme_changed = cx.global::<crate::settings::Settings>().windows_file_explorer_theme != settings.windows_file_explorer_theme;
             cx.set_global(settings);
+            crate::settings::follow_animations(cx);
             if explorer_theme_changed {
                 cx.refresh_windows();
             }
@@ -252,7 +253,10 @@ pub fn main() {
         if !rf_win::encoding::user_locale_is_turkish() {
             rf_core::textload::set_locale_hint(None);
         }
+        crate::settings::follow_animations(cx);
         crate::settings::apply_component_theme(cx);
+        // (a process of its own: Windows' accent colour, contrast theme and "Text size" reach its windows only when it asks for them)
+        crate::theme::follow_system_accent(cx);
         cx.set_global(LookSettings::load());
         sync_tray(cx);
         // önizleme penceresi kapanınca DirectLook çalışmayı sürdürür (arka planda bekler)

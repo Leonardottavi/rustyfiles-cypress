@@ -3,6 +3,7 @@
 
 use gpui_kit::*;
 use gpui_kit::prelude::FluentBuilder as _;
+use rf_win::sysparams::ContrastColors;
 
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
@@ -39,6 +40,11 @@ pub struct Palette {
     pub selection_border: Hsla,
     pub tab_active: Hsla,
     pub danger: Hsla,
+    /// Something ended well, or is as it should be: always with an icon or a word beside it, as `warning` and `danger` are. A theme
+    /// folder does not set these two.
+    pub success: Hsla,
+    /// Something to look out for that has not gone wrong.
+    pub warning: Hsla,
     /// The controls of this window are drawn the liquid way (the window shows glass, or it is a popup opened from one): see `liquid`.
     /// Set by `for_window`; `light()` and `dark()` are the classic look.
     pub liquid: bool,
@@ -85,18 +91,74 @@ fn reread_system_accent() -> bool {
     changed
 }
 
-/// Follows Windows' accent colour while the app runs: a new colour chosen in Windows' Settings shows in every window at once.
+/// The colours of Windows' contrast theme as last read; `None`: no contrast theme is on, or it was not read yet
+/// ([`follow_system_accent`] reads it, off the interface thread).
+static CONTRAST: std::sync::Mutex<Option<ContrastColors>> = std::sync::Mutex::new(None);
+
+fn contrast() -> Option<ContrastColors> {
+    *CONTRAST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether a Windows contrast theme is on. The windows that wear a [`Palette`] and the popups that ask [`menu_material`] or
+/// [`popup_material`] have the theme's own colours then, without glass or a material. The Dock itself and its window switcher do not
+/// ask: they keep their own colours and glass.
+pub fn contrast_on() -> bool {
+    contrast().is_some()
+}
+
+/// Reads Windows' contrast theme again; true when it is not the one the app wore.
+fn reread_contrast() -> bool {
+    let now = rf_win::sysparams::contrast_colors();
+    std::mem::replace(&mut *CONTRAST.lock().unwrap_or_else(|e| e.into_inner()), now) != now
+}
+
+/// Gives the toolkit's widgets (inputs, tooltips, menus) the contrast theme's colours. `settings::apply_component_theme` sets the light
+/// or dark ones at every change of a setting, so this runs after each change of the toolkit's theme and does nothing when they are on.
+fn wear_contrast(cx: &mut App) {
+    use gpui_kit::component::theme::Theme;
+    let Some(c) = contrast() else { return };
+    let p = Palette::contrast(c);
+    let worn = Theme::global(cx);
+    if worn.foreground == p.text && worn.popover == p.card_bg && worn.selection == p.selection {
+        return;
+    }
+    Theme::update(cx, |t| {
+        t.foreground = p.text;
+        t.muted_foreground = p.text_tertiary;
+        t.caret = p.text;
+        t.border = p.border;
+        t.input = p.border;
+        t.ring = p.accent;
+        t.selection = p.selection;
+        t.popover = p.card_bg;
+        t.tokens.popover = p.card_bg.into();
+        t.popover_foreground = p.text;
+        t.accent = p.hover;
+        t.accent_foreground = p.text;
+        t.scrollbar_thumb = p.text_tertiary;
+        t.scrollbar_thumb_hover = p.text;
+    });
+}
+
+/// Follows what Windows says about looks while the app runs: the accent colour, the contrast theme and "Text size". A change made in
+/// Windows' Settings shows in every window at once.
 ///
 /// WHY (the user, 2026-12-10: "the app is not updated live with Windows' colour theme"). The palette was read once at start, so a new
 /// accent needed a restart; and GPUI tells the windows about `ImmersiveColorSet` only when light and dark switch, not when the colour
-/// alone changes. Windows writes the palette to `Explorer\Accent`: one registry notification (no polling) reads it again.
+/// alone changes. Windows writes the palette to `Explorer\Accent`: one registry notification (no polling) reads it again. The contrast
+/// theme and "Text size" were not read at all; they come the same way, from their own keys.
 pub fn follow_system_accent(cx: &mut App) {
     use futures::StreamExt as _;
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
     #[cfg(target_os = "linux")]
     let wal_tx = tx.clone();
     let watch = rf_win::desktop::regnotify::watch_keys_with(
-        &[r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent"],
+        &[
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
+            rf_win::sysparams::CONTRAST_KEYS[0],
+            rf_win::sysparams::CONTRAST_KEYS[1],
+            rf_win::sysparams::TEXT_SCALE_KEY,
+        ],
         false,
         std::sync::Arc::new(move |_| {
             let _ = tx.unbounded_send(());
@@ -115,10 +177,12 @@ pub fn follow_system_accent(cx: &mut App) {
                 let _ = tx.unbounded_send(());
             }).ok())
     };
+    cx.observe_global::<gpui_kit::component::theme::Theme>(wear_contrast).detach();
     cx.spawn(async move |cx| {
         let _watch = watch;
         #[cfg(target_os = "linux")]
         let _wal = wal;
+        reread_contrast_and_text_size(cx).await;
         while rx.next().await.is_some() {
             // (Windows writes several values in a row: one look after they settle; on Linux the watch already waited for that)
             if !cfg!(target_os = "linux") {
@@ -129,9 +193,35 @@ pub fn follow_system_accent(cx: &mut App) {
                 log::info!("theme: Windows' accent colour changed");
                 let _ = cx.update(|cx| cx.refresh_windows());
             }
+            reread_contrast_and_text_size(cx).await;
         }
     })
     .detach();
+}
+
+/// Reads the contrast theme and "Text size" off the interface thread, and draws the windows again when one of them changed.
+async fn reread_contrast_and_text_size(cx: &mut AsyncApp) {
+    let (contrast, text) = cx.background_executor().spawn(async { (reread_contrast(), rf_win::sysparams::reread_text_scale()) }).await;
+    if contrast {
+        log::info!("theme: Windows' contrast theme changed (on: {})", contrast_on());
+        // (the light or dark colours first: they are what stays when the contrast theme was switched off)
+        let _ = cx.update(crate::settings::apply_component_theme);
+    }
+    if contrast || text {
+        let _ = cx.update(|cx| cx.refresh_windows());
+    }
+}
+
+/// The WCAG contrast ratio of two opaque colours, 1 to 21.
+pub fn contrast_ratio(a: Rgba, b: Rgba) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// WCAG relative luminance (0..=1) of an opaque colour.
+fn luminance(c: Rgba) -> f32 {
+    let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
 }
 
 impl Palette {
@@ -157,7 +247,8 @@ impl Palette {
             divider: hexa(0x000000, 0.07),
             text: hexa(0x000000, 0.90),
             text_secondary: hexa(0x000000, 0.62),
-            text_tertiary: hexa(0x000000, 0.45),
+            // (4.5:1 on the window, on cards and on a hovered row)
+            text_tertiary: hexa(0x000000, 0.56),
             accent: hex(accent),
             accent_text: hex(0xFFFFFF),
             hover: hexa(0x000000, 0.04),
@@ -166,6 +257,8 @@ impl Palette {
             selection_border: hexa(accent, 0.55),
             tab_active: hexa(0xFFFFFF, 0.70),
             danger: hex(0xC42B1C),
+            success: hex(0x0F7B0F),
+            warning: hex(0x9D5D00),
             liquid: false,
         }
     }
@@ -221,7 +314,7 @@ impl Palette {
             divider: hexa(0xFFFFFF, 0.07),
             text: hexa(0xFFFFFF, 0.94),
             text_secondary: hexa(0xFFFFFF, 0.70),
-            text_tertiary: hexa(0xFFFFFF, 0.46),
+            text_tertiary: hexa(0xFFFFFF, 0.54),
             accent: hex(accent),
             // Fluent: text on a light accent fill is dark
             accent_text: hexa(0x000000, 0.90),
@@ -231,6 +324,45 @@ impl Palette {
             selection_border: hexa(accent, 0.55),
             tab_active: hexa(0xFFFFFF, 0.06),
             danger: hex(0xFF99A4),
+            success: hex(0x6CCB5F),
+            warning: hex(0xFCE100),
+            liquid: false,
+        }
+    }
+
+    /// The palette of a Windows contrast theme: its five colours and nothing else, on opaque surfaces with lines in the text's colour.
+    /// The highlight fills under a row are thin, because the row's text keeps the window text's colour.
+    fn contrast(c: ContrastColors) -> Self {
+        let (window, text, highlight) = (hex(c.window), hex(c.text), hex(c.highlight));
+        Self {
+            dark: luminance(window.into()) < luminance(text.into()),
+            window_bg: window,
+            titlebar_bg: window,
+            sidebar_bg: window,
+            content_bg: window,
+            address_bar_bg: None,
+            address_bg: window,
+            toolbar_bg: window,
+            card_bg: window,
+            bar_bg: window,
+            tile_bg: window,
+            tile_hover: highlight.opacity(0.15),
+            border: text,
+            divider: text,
+            text,
+            text_secondary: text,
+            text_tertiary: hex(c.disabled_text),
+            accent: highlight,
+            accent_text: hex(c.highlight_text),
+            hover: highlight.opacity(0.15),
+            pressed: highlight.opacity(0.25),
+            selection: highlight.opacity(0.25),
+            selection_border: highlight,
+            tab_active: highlight.opacity(0.25),
+            // (a contrast theme has no colours for these; the highlight is the one its `accent_text` reads on)
+            danger: highlight,
+            success: highlight,
+            warning: highlight,
             liquid: false,
         }
     }
@@ -244,6 +376,16 @@ impl Palette {
     /// `hover` over a striped row: the same step darker (or lighter) than the stripe as `hover` is over a plain row.
     pub fn stripe_hover(&self) -> Hsla {
         Hsla { a: self.hover.a + self.stripe().a, ..self.hover }
+    }
+
+    /// The surface of a card that floats in the window (a dialog, a palette): opaque, because the glass lies behind the whole window.
+    pub fn float_card<E: Styled>(&self, card: E) -> E {
+        card.rounded(RADIUS).bg(self.card_bg).border_1().border_color(self.border).shadow_lg()
+    }
+
+    /// A quiet button (on `hover`, `pressed` under the pointer) while it is held down.
+    pub fn quiet_pressed(&self) -> Hsla {
+        self.dialog_button_hover()
     }
 
     pub fn dialog_button_hover(&self) -> Hsla {
@@ -268,7 +410,23 @@ impl Palette {
         base.blend(tint.into()).into()
     }
 
+    /// The mark of the control that has the keyboard, for its `focus_visible`: a ring in the text's colour, [`FOCUS_RING`] px wide, just
+    /// inside the control's edge and in its shape. It is painted between the control's fill and its content and takes no room, so nothing
+    /// moves when it shows, and a scrolling parent does not cut it. The one ring of the app's windows; the Dock has its own.
+    pub fn focus_ring(&self) -> impl FnOnce(StyleRefinement) -> StyleRefinement + use<> {
+        let ring = self.text;
+        move |mut s| {
+            s.box_shadow = Some(vec![BoxShadow::new(px(0.), px(0.), ring).spread_radius(px(FOCUS_RING)).inset()]);
+            // (a control's own border lies over the ring's outer px)
+            s.border_color(ring)
+        }
+    }
+
     pub fn for_window(window: &Window) -> Self {
+        // a contrast theme has the last word: over the chosen theme, the Explorer look, the theme folder, the materials and glass
+        if let Some(c) = contrast() {
+            return Self::contrast(c);
+        }
         let mut p = match crate::settings::theme_override() {
             crate::settings::ThemePref::Light => Self::light(),
             crate::settings::ThemePref::Dark => Self::dark(),
@@ -329,15 +487,24 @@ impl Palette {
         if crate::glass::shown(hwnd) {
             // Over the glass the two washes are the veil: Mica is already a quiet, nearly opaque tone, the glass is the live screen.
             // At the strength made for Mica they hid two thirds of it in the dark theme (too black), so the default is half
-            // of that; the HyperGlass "surface wash" setting moves it either way.
-            (p.window_bg.a, p.content_bg.a) = glass_washes(p.dark, crate::settings::hg_surface());
+            // of that; the HyperGlass "surface wash" setting moves it either way. Where the text would not read over the picture
+            // behind, the veil is stronger than the setting (`veil`).
+            let surface = crate::settings::hg_surface();
+            let (ground, content) = glass_washes(p.dark, surface);
+            let washes = [ground, content, glass_bar_wash(surface)];
+            let [ground, content, bar] = crate::glass::behind(hwnd, p.dark).map_or(washes, |under| crate::veil::window(&p, under, washes));
+            (p.window_bg.a, p.content_bg.a) = (ground, content);
             p.sidebar_bg.a = 0.0;
+            p.bar_bg = p.card_bg.alpha(bar);
             if explorer_look {
                 p.titlebar_bg.a = 0.0;
-                p.address_bg = Hsla { a: glass_bar_wash(crate::settings::hg_surface()), ..p.card_bg };
-                p.toolbar_bg = Hsla { a: glass_bar_wash(crate::settings::hg_surface()), ..p.card_bg };
+                p.address_bg = p.bar_bg;
+                p.toolbar_bg = p.bar_bg;
             }
-            p.bar_bg = Hsla { a: glass_bar_wash(crate::settings::hg_surface()), ..p.card_bg };
+        }
+        if p.liquid {
+            // (the faintest text would need a veil of 0.8 over a bright picture, which is no glass any more)
+            p.text_tertiary = p.text_secondary;
         }
         p
     }
@@ -348,6 +515,9 @@ impl Palette {
     /// one the "Solid" material has. For the Open / Save window: it opens over another program's window, and a see-through material showed that program
     /// and the desktop through the file list.
     pub fn matte(mut self) -> Self {
+        if contrast_on() {
+            return self;
+        }
         self.window_bg = solid_window_bg(&self, black_popups());
         self
     }
@@ -402,12 +572,12 @@ fn apply_explorer_light(p: &mut Palette, window_active: bool, material: bool) {
 }
 
 /// The material a window asks Windows for: the wanted one where Windows has materials, none where it has not (`rf_win::osver`,
-/// issue 24). There the palette paints the window itself (`settings::solid_backdrop`), and asking for "none" also switches off a
+/// issue 24) and in a contrast theme. There the palette paints the window itself (`settings::solid_backdrop`), and asking for "none" also switches off a
 /// blur-behind that an earlier choice may have left on the window. A see-through window (glass, an overlay) stays what it is.
 pub fn window_material(wanted: WindowBackgroundAppearance) -> WindowBackgroundAppearance {
     match wanted {
         WindowBackgroundAppearance::Transparent | WindowBackgroundAppearance::Opaque => wanted,
-        _ if crate::settings::materials_available() => wanted,
+        _ if crate::settings::materials_available() && !contrast_on() => wanted,
         _ => WindowBackgroundAppearance::Opaque,
     }
 }
@@ -440,7 +610,7 @@ fn properties_acrylic_for(linux: bool, kind: crate::settings::BackdropPref, blac
 /// turn see-through once the engine has drawn (`glass_watch::WindowGlass`).
 pub fn window_glass() -> bool {
     let kind = if crate::glass::forced() { crate::settings::BackdropPref::Glass } else { crate::settings::backdrop_kind() };
-    window_glass_for(cfg!(windows), kind, crate::settings::glass_available(), black_popups())
+    window_glass_for(cfg!(windows), kind, crate::settings::glass_available() && !contrast_on(), black_popups())
 }
 
 /// Pure check behind [`window_glass`].
@@ -460,7 +630,7 @@ pub fn black_popups() -> bool {
 
 /// What an opaque popup paints behind its content: the colour Windows 11 uses for a flyout without transparency.
 pub fn cleartype_popup_fill(p: &Palette) -> Option<Hsla> {
-    if black_popups() {
+    if black_popups() || contrast_on() {
         return Some(p.window_bg);
     }
     cleartype_solid().then(|| if p.dark { hex(0x2C2C2C) } else { hex(0xF9F9F9) })
@@ -470,15 +640,20 @@ pub fn cleartype_popup_fill(p: &Palette) -> Option<Hsla> {
 /// is the chosen material (`settings::main_window_only`, issue 78). Popups never ask this.
 pub fn main_window_material(wanted: WindowBackgroundAppearance) -> WindowBackgroundAppearance {
     match wanted {
-        WindowBackgroundAppearance::Blurred if !crate::settings::materials_available() => WindowBackgroundAppearance::Blurred,
+        WindowBackgroundAppearance::Blurred if !crate::settings::materials_available() && !contrast_on() => WindowBackgroundAppearance::Blurred,
         _ => window_material(wanted),
     }
+}
+
+/// Settings › Appearance › the popup menus' material, for a menu or a dialog that opens now: plain in a contrast theme.
+pub fn menu_material(cx: &App) -> crate::settings::MenuMaterial {
+    if contrast_on() { crate::settings::MenuMaterial::Solid } else { cx.global::<crate::settings::Settings>().menu_material }
 }
 
 /// The material of a popup (a menu, a flyout, a drop-down list): real glass when it was opened from a window that shows glass,
 /// else Windows' Acrylic, else none (and then [`popup_fill`] is its surface).
 pub fn popup_material(liquid: bool) -> WindowBackgroundAppearance {
-    if !liquid && black_popups() {
+    if contrast_on() || (!liquid && black_popups()) {
         return WindowBackgroundAppearance::Opaque;
     }
     if liquid { WindowBackgroundAppearance::Transparent } else { window_material(WindowBackgroundAppearance::Blurred) }
@@ -487,7 +662,7 @@ pub fn popup_material(liquid: bool) -> WindowBackgroundAppearance {
 /// What a popup paints behind its content: on a Windows that gives it no Acrylic, the plain colour Windows 11 itself uses for a
 /// flyout without transparency; over the Acrylic, that colour a little see-through.
 pub fn popup_fill(p: &Palette) -> Option<Hsla> {
-    if black_popups() {
+    if black_popups() || contrast_on() {
         return Some(p.window_bg);
     }
     if !crate::settings::materials_available() {
@@ -585,9 +760,63 @@ pub fn pill_insets(above: bool, below: bool) -> (f32, f32) {
     (if above { 1. } else { 8. }, if below { 1. } else { 8. })
 }
 
+/// What dims the window behind something that floats in it: light under a palette or a dialog that has a window of its own, stronger
+/// under a dialog in the window, strongest around a picture that is looked at.
+pub const SCRIM_LIGHT: Hsla = shade(0.25);
+pub const SCRIM_MODAL: Hsla = shade(0.35);
+pub const SCRIM_VIEWER: Hsla = shade(0.45);
+/// Under a white label or symbol on a picture or a video, whatever the picture: 5.7 : 1 on a white one.
+pub const ON_MEDIA: Hsla = shade(0.60);
+
+const fn shade(a: f32) -> Hsla {
+    Hsla { h: 0., s: 0., l: 0., a }
+}
+
+/// How a card that floats in the window arrives: it fades in and, unless its place must not move (`rise`), comes up a few px.
+pub fn arrive<E: IntoElement + Styled + 'static>(card: E, id: &'static str, rise: bool) -> AnimationElement<E> {
+    let from = if rise { 10. } else { 0. };
+    card.with_animation(id, Animation::new(std::time::Duration::from_millis(160)).with_easing(ease_out_quint()), move |el, t| {
+        el.opacity(t).mt(px(from * (1. - t)))
+    })
+}
+
+/// A control that cannot be used: this opacity, no hover, no tab stop.
+pub const DISABLED: f32 = 0.45;
+
 pub const RADIUS: Pixels = px(8.);
 pub const RADIUS_SM: Pixels = px(6.);
-pub const ROW_H: Pixels = px(30.);
+/// Inside a control: a tick box, a segment, a row of the classic menu.
+pub const RADIUS_XS: Pixels = px(4.);
+/// See [`Palette::focus_ring`].
+const FOCUS_RING: f32 = 2.;
+const ROW_H: f32 = 30.;
+/// One line of a list's text (14 px) at the usual size, in the toolkit's line height: what a row gains is this line's growth.
+const ROW_TEXT_LINE: f32 = 23.;
+
+/// The smallest text there is, for a badge: 11 px at the usual text size. (Only the Explorer look's own sizes and the Dock go below.)
+pub fn micro() -> Pixels {
+    micro_box(11.)
+}
+
+/// A measure of the box around a [`micro`] text, `base` px at the usual text size.
+pub fn micro_box(base: f32) -> Pixels {
+    px((base * crate::settings::text_scale()).round())
+}
+
+/// The height in px of a row that is `base` px high at the usual text size: higher by as much as its line of text is with a larger one
+/// (Settings' and Windows' own, up to 225 %, which cut the names off in rows of a fixed height). Never lower than `base`.
+pub fn text_row(base: f32) -> f32 {
+    text_row_at(base, crate::settings::text_scale())
+}
+
+fn text_row_at(base: f32, scale: f32) -> f32 {
+    (base + ROW_TEXT_LINE * (scale - 1.).max(0.)).round()
+}
+
+/// The height of a plain row of a page's list (Home's recent items, the disk usage list).
+pub fn row_h() -> Pixels {
+    px(text_row(ROW_H))
+}
 pub const TITLEBAR_H: Pixels = px(40.);
 
 /// The file manager window's tab row: [`TITLEBAR_H`], or 32 with "Compact window" (the tabs are 28 high and stand at its bottom).
@@ -649,7 +878,91 @@ pub fn command_bar_h(explorer: bool) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Palette, apply_explorer_light, glass_bar_wash, glass_washes, hex, properties_acrylic_for, solid_window_bg, window_glass_for};
+    use super::{ContrastColors, Palette, apply_explorer_light, contrast_ratio, glass_bar_wash, glass_washes, hex, properties_acrylic_for, solid_window_bg, window_glass_for};
+    use gpui_kit::{Hsla, Rgba};
+
+    /// The contrast of `text` drawn over `layers`, the first of which is opaque.
+    fn contrast_over(text: Hsla, layers: &[Hsla]) -> f32 {
+        let ground = layers[1..].iter().fold(Rgba::from(layers[0]), |under, l| under.blend((*l).into()));
+        contrast_ratio(ground.blend(text.into()), ground)
+    }
+
+    /// Windows' "Text size" goes up to 225 %: 14 px names in rows of 22 px were cut off.
+    #[test]
+    fn a_row_has_room_for_its_text_at_every_text_size() {
+        for base in crate::folder_view::ROW_SIZES {
+            assert_eq!(super::text_row_at(base, 1.), base, "the usual size: as it was");
+            assert_eq!(super::text_row_at(base, 0.75), base, "smaller text leaves the rows alone");
+            for scale in [1.25, 1.5, 2.25] {
+                assert!(super::text_row_at(base, scale) >= 14. * 1.3 * scale, "{base} px at {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_faintest_text_reads_on_the_window_on_cards_and_on_a_hovered_row() {
+        for (name, p, black) in [("light", Palette::light(), false), ("dark", Palette::dark(), false), ("black", Palette::black(), true)] {
+            for ground in [solid_window_bg(&p, black), p.card_bg] {
+                for layers in [vec![ground], vec![ground, p.hover]] {
+                    let r = contrast_over(p.text_tertiary, &layers);
+                    assert!(r >= 4.5, "{name}: {r:.2} on {layers:?}");
+                }
+            }
+            assert!(p.text_tertiary.a < p.text_secondary.a, "{name}: still the faintest");
+        }
+    }
+
+    /// A control that Tab reaches and that does not show it leaves a keyboard user without a place: the drop-downs, the organizer and the
+    /// duplicates page were like that.
+    #[test]
+    fn every_tab_stop_shows_that_it_has_the_keyboard() {
+        for (file, code) in [
+            ("addons_page", include_str!("addons_page.rs")),
+            ("conflict_dialog", include_str!("conflict_dialog.rs")),
+            ("disk_dupes", include_str!("disk_dupes.rs")),
+            ("dock/status_card", include_str!("dock/status_card.rs")),
+            ("ferry", include_str!("ferry.rs")),
+            ("liquid", include_str!("liquid.rs")),
+            ("open_rules_page", include_str!("open_rules_page.rs")),
+            ("organizer/editor", include_str!("organizer/editor.rs")),
+            ("organizer/page", include_str!("organizer/page.rs")),
+            ("organizer/preview", include_str!("organizer/preview.rs")),
+            ("select_box", include_str!("select_box.rs")),
+            ("settings_view", include_str!("settings_view.rs")),
+            ("status_center", include_str!("status_center.rs")),
+            ("workspace", include_str!("workspace.rs")),
+        ] {
+            let count = |what: &str| code.matches(what).count();
+            assert!(count(".tab_index(0)") > 0, "{file}: nothing to check");
+            assert_eq!(count(".tab_index(0)"), count(".focus_visible("), "{file}: a tab stop without a focus style");
+        }
+    }
+
+    /// The four contrast themes Windows 11 comes with.
+    #[test]
+    fn a_contrast_theme_is_opaque_and_readable_in_every_state() {
+        let themes = [
+            ("Aquatic", [0x202020, 0xFFFFFF, 0xA6A6A6, 0x8EE3F0, 0x263B50], true),
+            ("Desert", [0xFFFAEF, 0x3D3D3D, 0x676767, 0x903909, 0xFFF5E3], false),
+            ("Dusk", [0x2D3236, 0xFFFFFF, 0xA6A6A6, 0xA1BFDE, 0x212D3B], true),
+            ("Night sky", [0x000000, 0xFFFFFF, 0xA6A6A6, 0xD6B4FD, 0x2B2B2B], true),
+        ];
+        for (name, [window, text, disabled_text, highlight, highlight_text], dark) in themes {
+            let p = Palette::contrast(ContrastColors { window, text, disabled_text, highlight, highlight_text });
+            assert_eq!(p.dark, dark, "{name}");
+            for surface in [p.window_bg, p.titlebar_bg, p.sidebar_bg, p.content_bg, p.address_bg, p.toolbar_bg, p.card_bg, p.bar_bg, p.tile_bg] {
+                assert_eq!(surface.a, 1.0, "{name}: nothing shows through");
+            }
+            for wash in [p.hover, p.pressed, p.selection, p.tab_active, p.tile_hover] {
+                let r = contrast_over(p.text, &[p.window_bg, wash]);
+                assert!(r >= 4.5, "{name}: {r:.2}");
+            }
+            for (fg, bg) in [(p.text_tertiary, p.window_bg), (p.danger, p.window_bg), (p.success, p.window_bg), (p.warning, p.window_bg), (p.accent_text, p.accent), (p.accent_text, p.danger)] {
+                let r = contrast_over(fg, &[bg]);
+                assert!(r >= 4.5, "{name}: {r:.2}");
+            }
+        }
+    }
 
     #[test]
     fn other_windows_get_glass_only_for_the_glass_material_on_windows_outside_black() {
@@ -688,7 +1001,7 @@ mod tests {
 
     #[test]
     fn dialog_button_hover_is_visible_on_dialog_surfaces() {
-        use gpui_kit::{Rgba, rgb};
+        use gpui_kit::rgb;
         let mut custom = Palette::light();
         custom.card_bg = rgb(0xe7d8c6).into();
         custom.text = rgb(0x303f70).into();
@@ -701,21 +1014,39 @@ mod tests {
                 let difference = |a: Rgba, b: Rgba| (a.r - b.r).abs().max((a.g - b.g).abs()).max((a.b - b.b).abs());
                 assert!(difference(normal, hover) >= 0.06, "{normal:?} -> {hover:?}");
                 assert!(difference(hover, pressed) >= 0.04, "{hover:?} -> {pressed:?}");
+                let (quiet, held) = (base.blend(p.pressed.into()), base.blend(p.quiet_pressed().into()));
+                assert!(difference(quiet, held) >= 0.04, "{quiet:?} -> {held:?}");
+            }
+        }
+    }
+
+    /// Twelve dialogs had four strengths of dimming between them, each its own literal.
+    #[test]
+    fn no_dialog_dims_the_window_in_its_own_way() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for file in ["", "organizer", "folder_view"].into_iter().flat_map(|d| std::fs::read_dir(src.join(d)).unwrap()) {
+            let file = file.unwrap().path();
+            if file.extension().is_some_and(|e| e == "rs") && !file.ends_with("theme.rs") {
+                assert!(!std::fs::read_to_string(&file).unwrap().contains(".bg(hsla(0., 0., 0.,"), "{}: take a scrim of theme.rs", file.display());
+            }
+        }
+    }
+
+    /// They were literals: the yellow had 1.3 : 1 on a light card, the green 1.9.
+    #[test]
+    fn success_and_warning_read_on_the_window_and_on_a_card() {
+        for p in [Palette::light(), Palette::dark(), Palette::black()] {
+            for (what, text) in [("success", p.success), ("warning", p.warning)] {
+                for ground in [p.window_bg.alpha(1.), p.content_bg.alpha(1.), p.card_bg] {
+                    let r = contrast_over(text, &[ground]);
+                    assert!(r >= 4.5, "dark={} {what}: {r:.2}", p.dark);
+                }
             }
         }
     }
 
     #[test]
     fn colored_dialog_buttons_show_hover_and_keep_text_contrast() {
-        use gpui_kit::Rgba;
-        let luminance = |c: Rgba| {
-            let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-            0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
-        };
-        let contrast = |a: Rgba, b: Rgba| {
-            let (a, b) = (luminance(a), luminance(b));
-            (a.max(b) + 0.05) / (a.min(b) + 0.05)
-        };
         for p in [Palette::light(), Palette::dark(), Palette::black()] {
             let text: Rgba = p.accent_text.into();
             for color in [p.accent, p.danger] {
@@ -729,7 +1060,7 @@ mod tests {
                 assert!(difference(hover, pressed) >= 0.03, "{hover:?} -> {pressed:?}");
                 assert!(difference(hover, hover_border) >= 0.10, "{hover:?} -> {hover_border:?}");
                 assert!(difference(hover_border, keyboard_border) >= 0.10, "{hover_border:?} vs {keyboard_border:?}");
-                assert!(contrast(hover, text) >= contrast(base, text) - 0.01);
+                assert!(contrast_ratio(hover, text) >= contrast_ratio(base, text) - 0.01);
             }
         }
     }

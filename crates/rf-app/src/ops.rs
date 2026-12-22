@@ -1,81 +1,17 @@
-﻿//! File operations, clipboard, inline rename and the native context menu for a FolderView.
+﻿//! File operations, clipboard and inline rename for a FolderView.
 //! Everything that can block runs on worker threads or the shell STA thread.
 
 #[cfg(target_os = "linux")]
 use crate::gpui_platform_windows;
 use crate::t;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use futures::channel::oneshot;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::*;
-use rf_win::ctxmenu::MenuOutcome;
 use rf_win::fileops::{self, Transfer};
-#[cfg(windows)]
-use windows::Win32::Foundation::POINT;
-#[cfg(windows)]
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
-#[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use crate::folder_view::{FolderView, RenameInput};
-use rf_win::ctxmenu::ExtraItem;
-
-const MENU_NEW_TAB: u32 = 1;
-const MENU_PIN: u32 = 2;
-const MENU_COPY_PATH: u32 = 3;
-const MENU_TERMINAL: u32 = 4;
-const MENU_NEW_FOLDER: u32 = 5;
-const MENU_NEW_TEXT: u32 = 6;
-const MENU_PASTE: u32 = 7;
-const MENU_TAG_BASE: u32 = 100;
-const MENU_EXTRACT_HERE: u32 = 10;
-const MENU_EXTRACT_TO: u32 = 11;
-const MENU_ZIP: u32 = 12;
-const MENU_7Z: u32 = 13;
-const MENU_TAGS: u32 = 14;
-const MENU_OPEN_LOCATION: u32 = 15;
-const MENU_BULK_RENAME: u32 = 16;
-const MENU_SHELF: u32 = 17;
-const MENU_OTHER_OPEN: u32 = 18;
-const MENU_OTHER_COPY: u32 = 19;
-const MENU_OTHER_MOVE: u32 = 20;
-const MENU_EXTRACT_SMART: u32 = 21;
-const MENU_EXTRACT_PICK: u32 = 22;
-const MENU_TERMINAL_ADMIN: u32 = 23;
-const MENU_HYPERDOWNLOAD: u32 = 24;
-const MENU_FERRY: u32 = 25;
-const MENU_COPY_NAME: u32 = 26;
-const MENU_COPY_STEM: u32 = 27;
-const MENU_REMOVE_TAG: u32 = 28;
-const MENU_REFRESH: u32 = 29;
-/// The rows of the classic menu's second menu for Ferry: a device nearby each, then the settings.
-const MENU_FERRY_BASE: u32 = 10_000;
-
-/// Whether one of our own rows in the classic menu ([`FolderView::show_native_menu`]) is shown under Settings › Context menu, by
-/// the same switches as in our right-click menu (`ctx_menu`): issue 620, with "Always the classic Windows menu" on the rows switched
-/// off there were still added. The background's copy-path row has no switch in our menu either, so it stays; its terminal rows
-/// follow the terminal switch as in our menu (issue 2335).
-pub(crate) fn classic_extra_shown(id: u32, background: bool, mp: &crate::settings::MenuPrefs) -> bool {
-    match id {
-        MENU_NEW_TAB => mp.open_in_new_tab,
-        MENU_PIN => mp.pin,
-        MENU_COPY_PATH | MENU_COPY_NAME | MENU_COPY_STEM => background || mp.copy_path,
-        MENU_TERMINAL | MENU_TERMINAL_ADMIN => mp.terminal,
-        MENU_EXTRACT_HERE | MENU_EXTRACT_SMART | MENU_EXTRACT_TO | MENU_EXTRACT_PICK | MENU_ZIP | MENU_7Z => mp.compress,
-        MENU_TAGS | MENU_REMOVE_TAG => mp.tags,
-        MENU_SHELF => mp.shelf,
-        MENU_REFRESH => mp.refresh,
-        _ => true,
-    }
-}
-
-/// Whether a classic-menu outcome ends in a rename box in our window: Rename itself, and a new folder or file (ours, or one the
-/// shell's New menu made), whose name is typed in the box that follows. The window has to be brought back to the front for all
-/// of them, or the box opens in an inactive window with no selection and no caret.
-fn classic_outcome_opens_rename(outcome: &MenuOutcome) -> bool {
-    matches!(outcome, MenuOutcome::Rename | MenuOutcome::NewFolder | MenuOutcome::NewFile(_) | MenuOutcome::Custom(MENU_NEW_FOLDER | MENU_NEW_TEXT))
-}
 
 /// Our "in use" window, for `path` that another program holds (the shell showed its own "File In Use" / "Folder In Use"): it names
 /// the programs that hold it (`rf_win::lockers`: open files, and programs working in a folder), and offers Retry, Close the programs
@@ -221,23 +157,30 @@ pub(crate) fn archive_stem(p: &std::path::Path) -> String {
 }
 
 /// What "Flatten folder" did, for undo / redo: every file's (old, new) path and the folders it
-/// removed.
+/// removed. The paths as they came; every file call takes them [`as_written`](rf_win::wide::as_written), or it would move the `x`
+/// beside an `x.`.
 #[derive(Debug, Clone, Default)]
 pub struct Flattened {
     pub moves: Vec<(PathBuf, PathBuf)>,
     pub removed: Vec<PathBuf>,
 }
 
+/// Whether something is at `path`, a link whose target is gone too: `Path::exists` says no to one, and a file was moved over it.
+fn is_there(path: &std::path::Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
 /// Worker of "Flatten folder". `rec` gets every step that happened, also when it fails or is
 /// cancelled half way, so even that can be undone.
 fn flatten(dir: &std::path::Path, t: &fileops::Tracker, rec: &mut Flattened) -> anyhow::Result<bool> {
+    use rf_win::wide::as_written;
     use std::sync::atomic::Ordering;
     let mut files = Vec::new();
     let mut dirs = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d)?.flatten() {
-            let p = e.path();
+        for e in std::fs::read_dir(as_written(&d))?.flatten() {
+            let p = d.join(e.file_name());
             let ft = e.file_type()?;
             if ft.is_dir() && !ft.is_symlink() {
                 stack.push(p.clone());
@@ -260,17 +203,17 @@ fn flatten(dir: &std::path::Path, t: &fileops::Tracker, rec: &mut Flattened) -> 
             _ => (name.clone(), String::new()),
         };
         let mut n = 2;
-        while dest.exists() {
+        while is_there(&as_written(&dest)) {
             dest = dir.join(format!("{stem} ({n}){ext}"));
             n += 1;
         }
-        std::fs::rename(f, &dest)?;
+        fileops::rename_no_replace(&as_written(f), &as_written(&dest))?;
         rec.moves.push((f.clone(), dest));
     }
     // deepest first: a folder is empty once its children are gone
     dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
     for d in dirs {
-        if std::fs::remove_dir(&d).is_ok() {
+        if std::fs::remove_dir(as_written(&d)).is_ok() {
             rec.removed.push(d);
         }
     }
@@ -281,22 +224,24 @@ fn flatten(dir: &std::path::Path, t: &fileops::Tracker, rec: &mut Flattened) -> 
 /// Undo of a flatten: the folders come back, every file goes back to where it was. A file
 /// that is gone, or whose old place is taken by a new one, is left alone (and reported).
 pub(crate) fn unflatten(rec: &Flattened) -> anyhow::Result<bool> {
+    use rf_win::wide::as_written;
     // shallowest first (create_dir_all would manage anyway; this keeps it obvious)
     let mut dirs = rec.removed.clone();
     dirs.sort_by_key(|d| d.components().count());
     for d in &dirs {
-        std::fs::create_dir_all(d)?;
+        std::fs::create_dir_all(as_written(d))?;
     }
     let mut failed = 0usize;
     for (old, new) in rec.moves.iter().rev() {
-        if old.exists() || !new.exists() {
+        let (old, new) = (as_written(old), as_written(new));
+        if is_there(&old) || !is_there(&new) {
             failed += 1;
             continue;
         }
         if let Some(parent) = old.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if std::fs::rename(new, old).is_err() {
+        if fileops::rename_no_replace(&new, &old).is_err() {
             failed += 1;
         }
     }
@@ -306,16 +251,18 @@ pub(crate) fn unflatten(rec: &Flattened) -> anyhow::Result<bool> {
 
 /// Redo of a flatten: the same moves again, then the same folders removed (if still empty).
 pub(crate) fn reflatten(rec: &Flattened) -> anyhow::Result<bool> {
+    use rf_win::wide::as_written;
     let mut failed = 0usize;
     for (old, new) in &rec.moves {
-        if new.exists() || !old.exists() || std::fs::rename(old, new).is_err() {
+        let (old, new) = (as_written(old), as_written(new));
+        if is_there(&new) || !is_there(&old) || fileops::rename_no_replace(&old, &new).is_err() {
             failed += 1;
         }
     }
     let mut dirs = rec.removed.clone();
     dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
     for d in dirs {
-        let _ = std::fs::remove_dir(&d);
+        let _ = std::fs::remove_dir(as_written(&d));
     }
     anyhow::ensure!(failed == 0, "{failed} {}", t!("dosya taşınamadı"));
     Ok(true)
@@ -543,41 +490,6 @@ impl FolderView {
             .collect()
     }
 
-    /// Delete on an FTP server: for good (it has no recycle bin), after asking; the server deletes, then the list is read again.
-    fn delete_on_ftp(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        let items = self.ftp_items(&paths);
-        let what = if paths.len() == 1 { format!("\"{}\"", rf_core::history::display_name(&paths[0])) } else { crate::i18n::items(paths.len()) };
-        let view = cx.entity().downgrade();
-        crate::prompt::show(
-            t!("Kalıcı olarak silinsin mi?"),
-            Some(format!("{what} {}", t!("geri alınamayacak şekilde silinecek."))),
-            None,
-            vec![
-                crate::prompt::Button::new(t!("Sil"), crate::prompt::Kind::Danger, move |_, _, cx| {
-                    let (items, view) = (items.clone(), view.clone());
-                    let title = format!("{} {}", t!("Kalıcı olarak siliniyor:"), crate::i18n::items(items.len()));
-                    crate::status_center::start_with(
-                        cx,
-                        title,
-                        move |_| {
-                            for (url, is_dir) in &items {
-                                rf_win::remote::delete(url, *is_dir)?;
-                            }
-                            Ok(true)
-                        },
-                        Some(Box::new(move |_, cx| {
-                            let _ = view.update(cx, |v, cx| v.refresh(cx));
-                        })),
-                    );
-                    Ok(())
-                }),
-                crate::prompt::Button::cancel(),
-            ],
-            window,
-            cx,
-        );
-    }
-
     /// A shell folder's parsing name (a phone's folder): where a paste or a drop goes, through Windows' own engine (issue 221: the
     /// phone's folders were read-only here).
     pub(crate) fn shell_dest(&self) -> Option<PathBuf> {
@@ -621,8 +533,8 @@ impl FolderView {
         if self.tc_on && cx.global::<crate::settings::Settings>().tc_confirm_ops {
             let names: Vec<String> = items.iter().map(|c| c.name.clone()).collect();
             crate::tc_confirm::show_delete_named(
+                Vec::new(),
                 names,
-                true,
                 move |cx| {
                     let view = view.clone();
                     crate::status_center::delete_in_shell(cx, paths.clone(), move |cx| {
@@ -901,89 +813,73 @@ impl FolderView {
     /// Deletes `paths` the way the selection is deleted (the same question first, the same Status Center work). The sidebar's
     /// folder menu uses it for the folder it was opened on (issue 53).
     pub fn delete_paths(&mut self, paths: Vec<PathBuf>, permanent: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // (Delete pressed again on the same items before the first press was answered is the same delete)
+        if paths.is_empty() || self.deletes_planned.contains(&paths) {
+            return;
+        }
+        self.deletes_planned.push(paths.clone());
+        // (read from the list now: another folder may be shown when the plan is ready)
+        let server = self.ftp_items(&paths.iter().filter(|p| rf_win::ftp::is_remote(p)).cloned().collect::<Vec<_>>());
+        let permanent = permanent || !cx.global::<crate::settings::Settings>().delete_to_bin;
+        // Each item goes by its own place (search results and tags mix them): what can be recycled is, whatever else is selected
+        // with it. On a network share and for a device's name Delete is a permanent delete, asked with our own question (Windows'
+        // engine would ask its own "permanently delete?" instead: two different dialogs for the same thing, Discord 2026-11-23).
+        // Where the items are is asked of the disk, and a share or a sleeping drive can take seconds to answer.
+        let asked = paths.clone();
+        let plan = cx.background_spawn(async move { plan_delete(asked, permanent, delete_places()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let plan = plan.await;
+            let _ = this.update_in(cx, |v, window, cx| {
+                v.deletes_planned.retain(|p| *p != paths);
+                v.ask_delete(plan, server, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Asks about a planned delete, per Settings → "Confirm before deleting", and starts it. `server`: the plan's items on a server,
+    /// as [`Self::ftp_items`] tells them.
+    fn ask_delete(&mut self, plan: DeletePlan, server: Vec<(String, bool)>, window: &mut Window, cx: &mut Context<Self>) {
         use crate::settings::DeletePref;
-        if paths.is_empty() {
-            return;
-        }
-        if rf_win::ftp::is_remote(&paths[0]) {
-            self.delete_on_ftp(paths, window, cx);
-            return;
-        }
-        // inside an archive: remove the entries from it (always asks: there is no recycle bin).
-        // An archive file itself splits as its own root (an empty inner path): that is a plain
-        // file to delete (#11: deleting a .zip asked to delete "" from inside it and failed)
-        let inside = |p: &PathBuf| crate::archive_view::split_inside(p);
-        if let Some((archive, _)) = inside(&paths[0]) {
-            let inners: Vec<String> = paths
-                .iter()
-                .filter_map(|p| inside(p).filter(|(a, _)| *a == archive))
-                .map(|(_, i)| i.to_string_lossy().replace('\\', "/"))
-                .collect();
-            let what = if inners.len() == 1 { format!("\"{}\"", inners[0].rsplit('/').next().unwrap_or_default()) } else { crate::i18n::items(inners.len()) };
-            crate::prompt::show(
-                t!("Arşivden silinsin mi?"),
-                Some(format!("{what} {}", t!("arşivden kalıcı olarak silinecek."))),
-                None,
-                vec![
-                    crate::prompt::Button::new(t!("Sil"), crate::prompt::Kind::Danger, move |_, _, cx| {
-                        crate::archive_view::delete_inside(cx, archive.clone(), inners.clone());
-                        Ok(())
-                    }),
-                    crate::prompt::Button::cancel(),
-                ],
-                window,
-                cx,
-            );
-            return;
-        }
-        // A WSL drive or a network share has no Recycle Bin: Delete there is a permanent delete, asked with our own question (Windows'
-        // engine would ask its own "permanently delete?" instead: two different dialogs for the same thing, Discord 2026-11-23)
-        // An item named like a device (`nul`: `rf_win::fileops::device_named`) has no way into the Recycle Bin either, and was not
-        // deleted at all. It is deleted for good, and always asked, saying why: the user pressed Delete, not Shift+Delete.
-        let device = paths.iter().any(|p| rf_win::fileops::device_named(p));
-        let permanent = permanent || device || rf_win::localized::is_network(&paths[0]) || !cx.global::<crate::settings::Settings>().delete_to_bin;
-        let ask = device || match cx.global::<crate::settings::Settings>().confirm_delete {
+        // An item named like a device was not deleted at all once. It is always asked about, saying why: the user pressed Delete, not
+        // Shift+Delete.
+        let device = plan.names_a_device();
+        // (a server and an archive have no recycle bin: always asked)
+        let on_disk = plan.server.is_empty() && plan.archives.is_empty();
+        let ask = device || !on_disk || match cx.global::<crate::settings::Settings>().confirm_delete {
             DeletePref::Always => true,
             // Explorer's way: a permanent delete is asked, and one to the Recycle Bin too when the bin's "Display delete confirmation
             // dialog" is on (issue 4356: ticked in the bin's settings, and rustyfiles deleted without a question)
-            DeletePref::PermanentOnly => permanent || rf_win::recycle_settings::windows_asks_before_recycling(),
+            DeletePref::PermanentOnly => !plan.forever.is_empty() || rf_win::recycle_settings::windows_asks_before_recycling(),
             DeletePref::Never => false,
         };
+        let prompt = plan.prompt();
+        let (recycled, forever) = (plan.recycled.clone(), plan.forever.clone());
+        let view = cx.entity().downgrade();
+        let run = move |cx: &mut App| {
+            if !plan.recycled.is_empty() {
+                crate::status_center::delete(cx, plan.recycled.clone(), false);
+            }
+            if !plan.forever.is_empty() {
+                crate::status_center::delete(cx, plan.forever.clone(), true);
+            }
+            if !server.is_empty() {
+                delete_on_server(server.clone(), view.clone(), cx);
+            }
+            for (archive, inners) in &plan.archives {
+                crate::archive_view::delete_inside(cx, archive.clone(), inners.clone());
+            }
+        };
         // Total Commander's question (Settings → `tc_confirm_ops`) stands in for the app's own: the items listed, and where they go
-        if self.tc_on && cx.global::<crate::settings::Settings>().tc_confirm_ops {
-            let listed = paths.clone();
-            crate::tc_confirm::show_delete(&listed, permanent, move |cx| crate::status_center::delete(cx, paths.clone(), permanent), window, cx);
+        if on_disk && self.tc_on && cx.global::<crate::settings::Settings>().tc_confirm_ops {
+            crate::tc_confirm::show_delete(&recycled, &forever, run, window, cx);
             return;
         }
         if !ask {
-            crate::status_center::delete(cx, paths, permanent);
+            run(cx);
             return;
         }
-        let what = if paths.len() == 1 {
-            format!("\"{}\"", rf_core::history::display_name(&paths[0]))
-        } else {
-            crate::i18n::items(paths.len())
-        };
-        let (title, msg) = if permanent {
-            (t!("Kalıcı olarak silinsin mi?"), format!("{what} {}", t!("geri alınamayacak şekilde silinecek.")))
-        } else {
-            (t!("Geri dönüşüm kutusuna taşınsın mı?"), format!("{what} {}", t!("geri dönüşüm kutusuna taşınacak.")))
-        };
-        let msg = if device { format!("{msg} {}", t!("An item named like a Windows device (such as \"nul\") cannot go to the Recycle Bin.")) } else { msg };
-        crate::prompt::show(
-            title,
-            Some(msg),
-            None,
-            vec![
-                crate::prompt::Button::new(t!("Sil"), if permanent { crate::prompt::Kind::Danger } else { crate::prompt::Kind::Primary }, move |_, _, cx| {
-                    crate::status_center::delete(cx, paths.clone(), permanent);
-                    Ok(())
-                }),
-                crate::prompt::Button::cancel(),
-            ],
-            window,
-            cx,
-        );
+        prompt.show(run, window, cx);
     }
 
     pub fn create_new(&mut self, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1432,260 +1328,10 @@ impl FolderView {
         quiet
     }
 
-    /// The classic Explorer context menu (Shift+right-click) for the selection or background.
     /// The folder a menu works in: the open folder, or, in a tag's view, which has none of its own (issue 469: right-clicking an item
     /// there did nothing), the first item's folder.
     pub(crate) fn menu_dir(&self, items: &[PathBuf]) -> Option<PathBuf> {
         self.current_dir().or_else(|| items.first().and_then(|p| p.parent()).map(|p| p.to_path_buf()))
-    }
-
-    pub fn show_native_menu(&mut self, background: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let items = if background { Vec::new() } else { self.selection_paths() };
-        let Some(dir) = self.menu_dir(&items) else { return };
-        let background = background || items.is_empty();
-        // From the listing, not the disk: a stat here could hang on an offline network path.
-        let single_dir = items.len() == 1 && self.selected_is_single_dir();
-        let tag_view_id = if let rf_core::Location::Tag(id) = self.location().clone() {
-            Some(id)
-        } else {
-            None
-        };
-        let item = |id: u32, label: &str| ExtraItem { id, label: label.to_string(), enabled: true };
-        let extra: Vec<ExtraItem> = if background {
-            vec![
-                // (Explorer's own Refresh row is its view's, not the folder's: the shell's menu for a folder's background comes
-                // without it, so with "Always the classic Windows menu" on there was no Refresh in any folder, issue 3696)
-                item(MENU_REFRESH, t!("Yenile\tCtrl+R")),
-                item(MENU_NEW_FOLDER, t!("Yeni klasör\tCtrl+Shift+N")),
-                item(MENU_NEW_TEXT, t!("Yeni metin belgesi")),
-                ExtraItem { id: MENU_PASTE, label: t!("Yapıştır\tCtrl+V").into(), enabled: rf_win::clipboard::can_paste() },
-                item(MENU_TERMINAL, t!("Terminalde aç")),
-                item(MENU_TERMINAL_ADMIN, t!("Terminalde yönetici olarak aç")),
-                item(MENU_COPY_PATH, t!("Yolu kopyala")),
-                item(MENU_COPY_NAME, t!("Adı kopyala")),
-            ]
-        } else {
-            let mut v = Vec::new();
-            if self.is_search() && items.len() == 1 {
-                v.push(item(MENU_OPEN_LOCATION, t!("Dosya konumunu aç")));
-            }
-            if single_dir {
-                v.push(item(MENU_NEW_TAB, t!("Yeni sekmede aç")));
-                v.push(item(MENU_PIN, t!("Kenar çubuğuna sabitle")));
-                v.push(item(MENU_TERMINAL, t!("Terminalde aç")));
-                v.push(item(MENU_TERMINAL_ADMIN, t!("Terminalde yönetici olarak aç")));
-            }
-            v.push(item(MENU_COPY_PATH, t!("Yolu kopyala\tCtrl+Shift+C")));
-            v.push(item(MENU_COPY_NAME, t!("Adı kopyala")));
-            if !single_dir {
-                v.push(item(MENU_COPY_STEM, t!("Adı uzantısız kopyala")));
-            }
-            if !self.is_search() && crate::bulk_rename::can_bulk_rename(&items) {
-                v.push(item(MENU_BULK_RENAME, t!("Toplu yeniden adlandır…\tF2")));
-            }
-            if !items.is_empty() && items.iter().all(|p| rf_archive::is_supported(p)) {
-                v.push(item(MENU_EXTRACT_HERE, t!("Buraya çıkar")));
-                v.push(item(MENU_EXTRACT_SMART, t!("Akıllı çıkar")));
-                if items.len() == 1 {
-                    v.push(item(MENU_EXTRACT_TO, &format!("{} {}{}", t!("Klasöre çıkar:"), archive_stem(&items[0]), std::path::MAIN_SEPARATOR)));
-                } else {
-                    v.push(item(MENU_EXTRACT_TO, t!("Her birini kendi klasörüne çıkar")));
-                }
-                v.push(item(MENU_EXTRACT_PICK, t!("Şuraya çıkar…")));
-            }
-            // a .torrent file, with HyperDownload installed, as in our menu (issue 641)
-            if items.len() == 1
-                && items[0].extension().is_some_and(|e| e.eq_ignore_ascii_case("torrent"))
-                && items[0].is_file()
-                && crate::addons::installed(crate::hyperdownload::ID).is_some()
-            {
-                v.push(item(MENU_HYPERDOWNLOAD, t!("HyperDownload ile indir")));
-            }
-            v.push(item(MENU_ZIP, t!("ZIP olarak sıkıştır")));
-            v.push(item(MENU_7Z, t!("7z olarak sıkıştır")));
-            v.push(item(MENU_TAGS, t!("Etiketle…")));
-            if tag_view_id.is_some() {
-                v.push(item(MENU_REMOVE_TAG, t!("Etiketi kaldır")));
-            }
-            v.push(item(MENU_SHELF, t!("Rafa ekle\tCtrl+Shift+S")));
-            // as in our own menu, where it is a submenu (issue 1074: "Send with Ferry" was missing with "Always the classic
-            // Windows menu" on); here it opens a second menu with the devices, as "Tag…" does
-            if crate::ferry::running(cx) && !items.iter().any(|p| crate::archive_view::split(p).is_some() && !p.exists()) {
-                v.push(item(MENU_FERRY, t!("Ferry ile gönder")));
-            }
-            if self.dual {
-                if single_dir {
-                    v.push(item(MENU_OTHER_OPEN, t!("Diğer panelde aç")));
-                }
-                v.push(item(MENU_OTHER_COPY, t!("Diğer panele kopyala")));
-                v.push(item(MENU_OTHER_MOVE, t!("Diğer panele taşı")));
-            }
-            v
-        };
-        let target_dir = if single_dir { items[0].clone() } else { dir.clone() };
-        let mut extra = extra;
-        // the rows switched off in Settings › Context menu stay off here too (issue 620)
-        let mp = cx.global::<crate::settings::Settings>().menu.clone();
-        extra.retain(|i| classic_extra_shown(i.id, background, &mp));
-        // (no terminal rows where no terminal can start, as in the right-click menu)
-        if !crate::ctx_menu::can_open_terminal(&target_dir) {
-            extra.retain(|i| i.id != MENU_TERMINAL && i.id != MENU_TERMINAL_ADMIN);
-        }
-        let tag_items = items.clone();
-        let paste_dir_ui = dir.clone();
-        let (tx, rx) = oneshot::channel::<(MenuOutcome, Option<(Vec<PathBuf>, Transfer)>, Option<rf_core::touched::Touched>)>();
-        let shell_dir = dir.clone();
-        // (until the menu is answered: see `native_menu`)
-        self.native_menu = true;
-        cx.notify();
-        // Read Shift here: the shell thread has its own input state.
-        #[cfg(windows)]
-        let extended = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
-        #[cfg(not(windows))]
-        let extended = false;
-        rf_win::sta::run(move |owner| {
-            #[cfg(windows)]
-            let pos = {
-                let mut pt = POINT::default();
-                unsafe {
-                    let _ = GetCursorPos(&mut pt);
-                }
-                (pt.x, pt.y)
-            };
-            #[cfg(not(windows))]
-            let pos = (0, 0);
-            let r = if background {
-                rf_win::ctxmenu::show_for_background(owner, &dir, pos, extended, &extra)
-            } else {
-                rf_win::ctxmenu::show_for_items(owner, &items, pos, extended, &extra)
-            };
-            let r = r.unwrap_or_else(|e| {
-                log::warn!("context menu: {e:#}");
-                MenuOutcome::Dismissed
-            });
-            // Read the clipboard right here on the shell thread; the UI starts the transfer.
-            let clip = if r == MenuOutcome::Custom(MENU_PASTE) {
-                rf_win::clipboard::get_files(owner).ok().flatten()
-            } else {
-                None
-            };
-            // A command of Windows' own (a deletion, a new item) changes the folder behind our back: where no change notice comes (a
-            // WSL distribution's folder, many network drives) the panes showing it are read again (asked here, off the UI thread).
-            let touched = matches!(r, MenuOutcome::Invoked(_) | MenuOutcome::NewFile(_)).then(|| crate::status_center::within(&[shell_dir]));
-            let _ = tx.send((r, clip, touched));
-        });
-        let handle = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let (outcome, clip, touched) = rx.await.unwrap_or((MenuOutcome::Dismissed, None, None));
-            if let Some(t) = &touched {
-                cx.update(|cx| crate::workspace::reread_touched(t, cx));
-            }
-            let _ = this.update(cx, |v, cx| {
-                v.native_menu = false;
-                cx.notify();
-            });
-            // The menu is shown for the shell thread's own window, brought to the front for it, and that window stays in front after
-            // the menu closes. The rename box would then open in an inactive window, with no selection and no caret.
-            if classic_outcome_opens_rename(&outcome) {
-                let _ = handle.update(cx, |_, window, _| {
-                    if !window.is_window_active() {
-                        window.activate_window();
-                    }
-                });
-            }
-            let _ = this.update(cx, |v, cx| match outcome {
-                MenuOutcome::Custom(MENU_PASTE) => {
-                    if let Some((paths, kind)) = clip {
-                        crate::status_center::transfer(cx, kind, paths, paste_dir_ui.clone());
-                    } else if rf_win::vfiles::clipboard_has() {
-                        crate::status_center::paste_virtual(cx, paste_dir_ui.clone(), |_, _| {});
-                    }
-                }
-                MenuOutcome::Rename => {
-                    v.request_rename();
-                    cx.notify();
-                }
-                MenuOutcome::OpenLocation(target) => v.show_location(&target, cx),
-                MenuOutcome::Custom(MENU_REFRESH) => v.refresh(cx),
-                MenuOutcome::Custom(MENU_NEW_FOLDER) | MenuOutcome::NewFolder => v.create_new_here(true, cx),
-                MenuOutcome::Custom(MENU_NEW_TEXT) => v.create_new_here(false, cx),
-                // (Windows made the file, New > Text Document or another type: it is selected and, with "Rename a new item right
-                // away" on, its name box opens, as for a new folder; issue 2544)
-                MenuOutcome::NewFile(path) => {
-                    let open_rename = crate::settings::starts_rename_after_create(cx.global::<crate::settings::Settings>());
-                    v.expect_new_item(path.file_name().map(|n| n.to_string_lossy().into_owned()), open_rename, cx);
-                }
-                MenuOutcome::Custom(MENU_COPY_PATH) => v.copy_path(cx),
-                MenuOutcome::Custom(MENU_COPY_NAME) if background => copy_folder_name(&paste_dir_ui, cx),
-                MenuOutcome::Custom(MENU_COPY_NAME) => v.copy_names(false, cx),
-                MenuOutcome::Custom(MENU_COPY_STEM) => v.copy_names(true, cx),
-                MenuOutcome::Custom(MENU_TERMINAL) => crate::ctx_menu::open_terminal(target_dir.clone()),
-                MenuOutcome::Custom(MENU_TERMINAL_ADMIN) => crate::ctx_menu::open_terminal_admin(target_dir.clone()),
-                MenuOutcome::Custom(MENU_NEW_TAB) => {
-                    cx.emit(crate::folder_view::FolderEvent::OpenInNewTab(rf_core::Location::Path(target_dir.clone())))
-                }
-                MenuOutcome::Custom(MENU_PIN) => v.pin(target_dir.clone(), cx),
-                MenuOutcome::Custom(id @ (MENU_EXTRACT_HERE | MENU_EXTRACT_TO | MENU_EXTRACT_SMART)) => {
-                    use crate::status_center::ExtractTo;
-                    let to = match id {
-                        MENU_EXTRACT_HERE => ExtractTo::Here,
-                        MENU_EXTRACT_TO => ExtractTo::Named,
-                        _ => ExtractTo::Smart,
-                    };
-                    crate::status_center::extract_to(cx, tag_items.clone(), to);
-                }
-                MenuOutcome::Custom(MENU_EXTRACT_PICK) => crate::status_center::extract_pick(cx, tag_items.clone()),
-                MenuOutcome::Custom(MENU_HYPERDOWNLOAD) => {
-                    if let Some(file) = tag_items.first() {
-                        let dir = file.parent().map(|d| d.to_path_buf()).unwrap_or_default();
-                        crate::hyperdownload::download_torrent(file.clone(), dir, cx)
-                    }
-                }
-                MenuOutcome::Custom(id @ (MENU_ZIP | MENU_7Z)) => {
-                    let format = if id == MENU_ZIP { rf_archive::Format::Zip } else { rf_archive::Format::SevenZ };
-                    if let Some(first) = tag_items.first() {
-                        let dir = first.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-                        let stem = if tag_items.len() == 1 {
-                            first.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| t!("Arşiv").into())
-                        } else {
-                            rf_core::history::display_name(&dir)
-                        };
-                        let dest = dir.join(format!("{stem}.{}", format.extension()));
-                        crate::status_center::compress(cx, tag_items.clone(), dest, format);
-                    }
-                }
-                MenuOutcome::Custom(MENU_TAGS) => v.tag_menu(tag_items.clone(), cx),
-                MenuOutcome::Custom(MENU_REMOVE_TAG) => {
-                    if let Some(id) = tag_view_id {
-                        crate::tags::update(cx, |t| {
-                            let on: Vec<PathBuf> =
-                                tag_items.iter().filter(|p| t.has(p, id)).cloned().collect();
-                            t.toggle(&on, id);
-                        });
-                    }
-                }
-                MenuOutcome::Custom(MENU_FERRY) => v.ferry_menu(tag_items.clone(), cx),
-                MenuOutcome::Custom(MENU_SHELF) => cx.emit(crate::folder_view::FolderEvent::AddToShelf(tag_items.clone())),
-                MenuOutcome::Custom(MENU_OTHER_OPEN) => {
-                    cx.emit(crate::folder_view::FolderEvent::OpenInOtherPane(rf_core::Location::Path(target_dir.clone())))
-                }
-                MenuOutcome::Custom(id @ (MENU_OTHER_COPY | MENU_OTHER_MOVE)) => {
-                    let kind = if id == MENU_OTHER_COPY { Transfer::Copy } else { Transfer::Move };
-                    cx.emit(crate::folder_view::FolderEvent::ToOtherPane(kind, tag_items.clone()))
-                }
-                MenuOutcome::Custom(MENU_BULK_RENAME) => cx.emit(crate::folder_view::FolderEvent::BulkRename(tag_items.clone())),
-                MenuOutcome::Custom(MENU_OPEN_LOCATION) => {
-                    if let Some(p) = tag_items.first() {
-                        if let (Some(parent), Some(name)) = (p.parent(), p.file_name()) {
-                            v.set_reselect(name.to_string_lossy().into_owned());
-                            v.navigate(rf_core::Location::Path(parent.to_path_buf()), cx);
-                        }
-                    }
-                }
-                _ => {}
-            });
-        })
-        .detach();
     }
 
     /// Starts an OLE drag of the selection (to Explorer, the desktop, another tab…).
@@ -1883,79 +1529,6 @@ pub(crate) fn drag_paths_out(items: Vec<PathBuf>) {
 }
 
 impl FolderView {
-    /// Second popup listing tags (● = every selected item has it); picking toggles the tag.
-    pub fn tag_menu(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let store = &cx.global::<crate::tags::Tags>().0;
-        let items: Vec<ExtraItem> = store
-            .defs
-            .iter()
-            .map(|d| {
-                let all = paths.iter().all(|p| store.has(p, d.id));
-                ExtraItem { id: MENU_TAG_BASE + d.id, label: format!("{}  {}", if all { "●" } else { "○" }, crate::i18n::td(&d.name)), enabled: true }
-            })
-            .collect();
-        let (tx, rx) = oneshot::channel::<Option<u32>>();
-        rf_win::sta::run(move |owner| {
-            #[cfg(windows)]
-            let pos = {
-                let mut pt = POINT::default();
-                unsafe {
-                    let _ = GetCursorPos(&mut pt);
-                }
-                (pt.x, pt.y)
-            };
-            #[cfg(not(windows))]
-            let pos = (0, 0);
-            let _ = tx.send(rf_win::ctxmenu::show_simple(owner, pos, &items));
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Some(id)) = rx.await {
-                let _ = this.update(cx, |_, cx| {
-                    crate::tags::update(cx, |t| t.toggle(&paths, id - MENU_TAG_BASE));
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    /// Second popup of the classic menu's "Send with Ferry": the devices nearby, and Ferry's settings (issue 1074).
-    pub fn ferry_menu(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let peers = crate::ferry::peers(cx);
-        let mut items: Vec<ExtraItem> = peers.iter().enumerate().map(|(i, p)| ExtraItem { id: MENU_FERRY_BASE + i as u32, label: p.name.clone(), enabled: true }).collect();
-        if items.is_empty() {
-            items.push(ExtraItem { id: MENU_FERRY_BASE - 1, label: t!("Yakında cihaz yok").to_string(), enabled: false });
-        }
-        let settings_id = MENU_FERRY_BASE + peers.len() as u32;
-        items.push(ExtraItem { id: settings_id, label: t!("Ferry ayarları…").to_string(), enabled: true });
-        let (tx, rx) = oneshot::channel::<Option<u32>>();
-        rf_win::sta::run(move |owner| {
-            #[cfg(windows)]
-            let pos = {
-                let mut pt = POINT::default();
-                unsafe {
-                    let _ = GetCursorPos(&mut pt);
-                }
-                (pt.x, pt.y)
-            };
-            #[cfg(not(windows))]
-            let pos = (0, 0);
-            let _ = tx.send(rf_win::ctxmenu::show_simple(owner, pos, &items));
-        });
-        cx.spawn(async move |_, cx| {
-            if let Ok(Some(id)) = rx.await {
-                cx.update(|cx| {
-                    if id == settings_id {
-                        crate::ferry::open_settings(cx);
-                    } else if let Some(peer) = id.checked_sub(MENU_FERRY_BASE).and_then(|i| peers.get(i as usize)) {
-                        crate::ferry::send(peer, paths.clone(), cx);
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
     pub fn pin(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         // (issue 2027: a pin left every listing on Loading for good; these lines say how far it got)
         log::debug!("pin: {}", dir.display());
@@ -2063,6 +1636,168 @@ impl FolderView {
     }
 }
 
+/// Deletes `items` (address, is a folder) on their FTP or SFTP server, for good (it has no recycle bin); then the list is read again.
+fn delete_on_server(items: Vec<(String, bool)>, view: WeakEntity<FolderView>, cx: &mut App) {
+    let title = format!("{} {}", t!("Kalıcı olarak siliniyor:"), crate::i18n::items(items.len()));
+    crate::status_center::start_with(
+        cx,
+        title,
+        move |_| {
+            for (url, is_dir) in &items {
+                rf_win::remote::delete(url, *is_dir)?;
+            }
+            Ok(true)
+        },
+        Some(Box::new(move |_, cx| {
+            let _ = view.update(cx, |v, cx| v.refresh(cx));
+        })),
+    );
+}
+
+/// What the place of an item lets a delete do with it.
+enum DeletePlace {
+    /// On an FTP or SFTP server: the server deletes it.
+    Server,
+    /// Inside the archive file, under this inner path.
+    Archive(PathBuf, String),
+    /// A WSL drive or a network share, which has no Recycle Bin, or an item named like a device (`nul`:
+    /// `rf_win::fileops::device_named`), which has no way into it: deleted for good.
+    NoBin,
+    Disk,
+}
+
+/// A delete sorted by what happens to each item.
+#[derive(Default)]
+struct DeletePlan {
+    recycled: Vec<PathBuf>,
+    forever: Vec<PathBuf>,
+    server: Vec<PathBuf>,
+    /// Each archive file with the entries that leave it.
+    archives: Vec<(PathBuf, Vec<String>)>,
+}
+
+/// Where each item of a delete is. The archive around a folder is asked of the disk once per folder, not for every item of a large
+/// selection, so this is not for the interface thread. An archive file itself is a plain file of its folder (#11: deleting a .zip asked to delete "" from inside it and failed).
+fn delete_places() -> impl FnMut(&Path) -> DeletePlace {
+    let mut around: std::collections::HashMap<PathBuf, Option<PathBuf>> = Default::default();
+    move |p| {
+        if rf_win::ftp::is_remote(p) {
+            return DeletePlace::Server;
+        }
+        let archive = p.parent().and_then(|dir| {
+            around.entry(dir.to_path_buf()).or_insert_with(|| crate::archive_view::split(dir).map(|(archive, _)| archive)).clone()
+        });
+        if let Some(archive) = archive
+            && let Ok(inner) = p.strip_prefix(&archive)
+        {
+            let inner = inner.to_string_lossy().replace('\\', "/");
+            return DeletePlace::Archive(archive, inner);
+        }
+        bin_or_not(p)
+    }
+}
+
+/// Whether an item on the disk has a Recycle Bin to go to.
+fn bin_or_not(p: &Path) -> DeletePlace {
+    if rf_win::localized::is_network(p) || rf_win::fileops::device_named(p) { DeletePlace::NoBin } else { DeletePlace::Disk }
+}
+
+/// A delete's question, ready to be shown.
+struct DeletePrompt {
+    title: &'static str,
+    message: String,
+    only_recycles: bool,
+}
+
+impl DeletePrompt {
+    /// Shows it in `window`; only its "Sil" button calls `run`.
+    fn show(self, run: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) {
+        let kind = if self.only_recycles { crate::prompt::Kind::Primary } else { crate::prompt::Kind::Danger };
+        let delete = crate::prompt::Button::new(t!("Sil"), kind, move |_, _, cx| {
+            run(cx);
+            Ok(())
+        });
+        crate::prompt::show(self.title, Some(self.message), None, vec![delete, crate::prompt::Button::cancel()], window, cx);
+    }
+}
+
+/// The question before a failed delete is tried again, asked in window `w` whatever "Confirm before deleting" says. `paths` are on the
+/// disk (only those go through `status_center::delete_ex`). `run` gets what goes to the Recycle Bin and what is deleted for good.
+pub(crate) fn ask_delete_again(paths: Vec<PathBuf>, permanent: bool, run: impl Fn(Vec<PathBuf>, Vec<PathBuf>, &mut App) + 'static, w: AnyWindowHandle, cx: &mut App) {
+    let plan = cx.background_spawn(async move { plan_delete(paths, permanent, bin_or_not) });
+    cx.spawn(async move |cx| {
+        let plan = plan.await;
+        let _ = w.update(cx, |_, window, cx| {
+            window.activate_window();
+            plan.prompt().show(move |cx| run(plan.recycled.clone(), plan.forever.clone(), cx), window, cx);
+        });
+    })
+    .detach();
+}
+
+impl DeletePlan {
+    fn names_a_device(&self) -> bool {
+        self.forever.iter().any(|p| rf_win::fileops::device_named(p))
+    }
+
+    fn prompt(&self) -> DeletePrompt {
+        let (title, mut message) = self.question();
+        if self.names_a_device() {
+            message = format!("{message} {}", t!("An item named like a Windows device (such as \"nul\") cannot go to the Recycle Bin."));
+        }
+        DeletePrompt { title, message, only_recycles: self.forever.is_empty() && self.server.is_empty() && self.archives.is_empty() }
+    }
+
+    /// The question's title and text: one sentence for each thing that happens, so that a mixed selection is not told as one.
+    fn question(&self) -> (&'static str, String) {
+        let what = |n: usize, first: String| if n == 1 { format!("\"{first}\"") } else { crate::i18n::items(n) };
+        let mut said = Vec::new();
+        if let Some(p) = self.recycled.first() {
+            said.push(format!("{} {}", what(self.recycled.len(), rf_core::history::display_name(p)), t!("geri dönüşüm kutusuna taşınacak.")));
+        }
+        if let Some(p) = self.forever.first().or(self.server.first()) {
+            let n = self.forever.len() + self.server.len();
+            said.push(format!("{} {}", what(n, rf_core::history::display_name(p)), t!("geri alınamayacak şekilde silinecek.")));
+        }
+        if let Some(inner) = self.archives.first().and_then(|(_, inners)| inners.first()) {
+            let n = self.archives.iter().map(|(_, inners)| inners.len()).sum();
+            let name = inner.rsplit('/').next().unwrap_or_default().to_string();
+            said.push(format!("{} {}", what(n, name), t!("arşivden kalıcı olarak silinecek.")));
+        }
+        let lost = !self.forever.is_empty() || !self.server.is_empty();
+        let title = match (self.recycled.is_empty(), lost, self.archives.is_empty()) {
+            (false, false, true) => t!("Geri dönüşüm kutusuna taşınsın mı?"),
+            (true, false, false) => t!("Arşivden silinsin mi?"),
+            (true, ..) => t!("Kalıcı olarak silinsin mi?"),
+            _ => t!("Sil"),
+        };
+        (title, said.join(" "))
+    }
+}
+
+/// Sorts `paths` by what a delete does with each. `permanent`: nothing goes to the Recycle Bin. Pure but for `place`.
+fn plan_delete(paths: Vec<PathBuf>, permanent: bool, mut place: impl FnMut(&Path) -> DeletePlace) -> DeletePlan {
+    let mut plan = DeletePlan::default();
+    // WHY by `norm` and not by the path as written: each group is its own rewrite of the archive, all started together, and
+    // `C:\a.zip` and `C:\A.zip` are one file.
+    let mut group: std::collections::HashMap<String, usize> = Default::default();
+    for p in paths {
+        match place(&p) {
+            DeletePlace::Server => plan.server.push(p),
+            DeletePlace::Archive(archive, inner) => {
+                let at = *group.entry(rf_core::navtree::norm(&archive)).or_insert_with(|| {
+                    plan.archives.push((archive, Vec::new()));
+                    plan.archives.len() - 1
+                });
+                plan.archives[at].1.push(inner);
+            }
+            DeletePlace::Disk if !permanent => plan.recycled.push(p),
+            DeletePlace::NoBin | DeletePlace::Disk => plan.forever.push(p),
+        }
+    }
+    plan
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -2078,6 +1813,46 @@ mod tests {
 
     // not `super::*`: gpui's `test` macro would shadow the built-in one
     use super::{Flattened, fileops, flatten, pasted_stem, reflatten, unflatten};
+
+    /// Search results and tags put items of different places in one selection: each goes where its own place lets it go, whatever
+    /// is first. A network item in front deleted the local ones for good, and behind them went to a Recycle Bin that has no place for it.
+    #[test]
+    fn each_deleted_item_goes_by_its_own_place_and_not_by_the_first_ones() {
+        use super::{DeletePlace, plan_delete};
+        use std::path::{Path, PathBuf};
+        let place = |p: &Path| {
+            let s = p.to_string_lossy().into_owned();
+            if s.starts_with("ftp:") {
+                DeletePlace::Server
+            } else if let Some(inner) = s.strip_prefix(r"C:\a.zip\") {
+                DeletePlace::Archive(r"C:\a.zip".into(), inner.into())
+            } else if s.starts_with(r"\\") {
+                DeletePlace::NoBin
+            } else {
+                DeletePlace::Disk
+            }
+        };
+        let mut paths: Vec<PathBuf> = [r"\\nas\x", r"C:\one", r"C:\a.zip\in", "ftp://h/f", r"C:\two"].map(PathBuf::from).into();
+        for _ in 0..paths.len() {
+            let plan = plan_delete(paths.clone(), false, place);
+            let mut recycled = plan.recycled;
+            recycled.sort();
+            assert_eq!(recycled, [PathBuf::from(r"C:\one"), r"C:\two".into()], "order {paths:?}");
+            assert_eq!(plan.forever, [PathBuf::from(r"\\nas\x")]);
+            assert_eq!(plan.server, [PathBuf::from("ftp://h/f")]);
+            assert_eq!(plan.archives, [(PathBuf::from(r"C:\a.zip"), vec!["in".to_string()])]);
+            paths.rotate_left(1);
+        }
+        // one archive written two ways is still one archive: two rewrites of it at once would lose the work of one
+        let twice = plan_delete(vec![r"C:\a.zip\in".into(), r"C:\A.ZIP\out".into()], false, |p: &Path| {
+            DeletePlace::Archive(p.parent().unwrap().into(), p.file_name().unwrap().to_string_lossy().into_owned())
+        });
+        assert_eq!(twice.archives, [(PathBuf::from(r"C:\a.zip"), vec!["in".to_string(), "out".to_string()])]);
+        // Shift+Delete: nothing goes to the bin
+        let plan = plan_delete(paths, true, place);
+        assert!(plan.recycled.is_empty());
+        assert_eq!(plan.forever.len(), 3);
+    }
 
     #[test]
     fn copied_names_keep_selection_order_and_omit_the_parent_paths() {
@@ -2141,113 +1916,8 @@ mod tests {
         assert!(!super::drop_makes_links(false, false, false, all));
         assert!(!super::drop_makes_links(false, false, true, COPY), "a copy-only source (an archive) is copied");
     }
-    use super::{
-        MENU_7Z, MENU_BULK_RENAME, MENU_COPY_NAME, MENU_COPY_PATH, MENU_COPY_STEM, MENU_EXTRACT_HERE, MENU_EXTRACT_PICK, MENU_EXTRACT_SMART, MENU_EXTRACT_TO,
-        MENU_NEW_FOLDER, MENU_NEW_TAB, MENU_NEW_TEXT, MENU_OPEN_LOCATION, MENU_OTHER_COPY, MENU_OTHER_MOVE, MENU_OTHER_OPEN, MENU_PASTE,
-        MENU_PIN, MENU_REFRESH, MENU_SHELF, MENU_TAGS, MENU_TERMINAL, MENU_TERMINAL_ADMIN, MENU_ZIP, classic_extra_shown, classic_outcome_opens_rename,
-    };
-    use crate::settings::MenuPrefs;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
-
-    const ITEMS: [u32; 20] = [
-        MENU_OPEN_LOCATION,
-        MENU_NEW_TAB,
-        MENU_PIN,
-        MENU_TERMINAL,
-        MENU_TERMINAL_ADMIN,
-        MENU_COPY_PATH,
-        MENU_COPY_NAME,
-        MENU_COPY_STEM,
-        MENU_BULK_RENAME,
-        MENU_EXTRACT_HERE,
-        MENU_EXTRACT_SMART,
-        MENU_EXTRACT_TO,
-        MENU_EXTRACT_PICK,
-        MENU_ZIP,
-        MENU_7Z,
-        MENU_TAGS,
-        MENU_SHELF,
-        MENU_OTHER_OPEN,
-        MENU_OTHER_COPY,
-        MENU_OTHER_MOVE,
-    ];
-    const BACKGROUND: [u32; 8] = [MENU_REFRESH, MENU_NEW_FOLDER, MENU_NEW_TEXT, MENU_PASTE, MENU_TERMINAL, MENU_TERMINAL_ADMIN, MENU_COPY_PATH, MENU_COPY_NAME];
-
-    fn shown(ids: &[u32], background: bool, mp: &MenuPrefs) -> Vec<u32> {
-        ids.iter().copied().filter(|&id| classic_extra_shown(id, background, mp)).collect()
-    }
-
-    fn all_off() -> MenuPrefs {
-        MenuPrefs {
-            open_in_new_tab: false,
-            open_in_new_window: false,
-            copy_path: false,
-            create_shortcut: false,
-            pin: false,
-            compress: false,
-            tags: false,
-            select: false,
-            shelf: false,
-            terminal: false,
-            ..MenuPrefs::default()
-        }
-    }
-
-    /// Issue 620: with "Always the classic Windows menu" on, the rows switched off in Settings › Context menu were still added.
-    #[test]
-    fn classic_menu_follows_menu_prefs() {
-        let on = MenuPrefs::default();
-        assert_eq!(shown(&ITEMS, false, &on), ITEMS.to_vec());
-        assert_eq!(shown(&BACKGROUND, true, &on), BACKGROUND.to_vec());
-
-        // everything off: only the rows that have no switch of their own stay (as in our right-click menu)
-        let off = all_off();
-        assert_eq!(shown(&ITEMS, false, &off), vec![MENU_OPEN_LOCATION, MENU_BULK_RENAME, MENU_OTHER_OPEN, MENU_OTHER_COPY, MENU_OTHER_MOVE]);
-        // the background's copy-path row has no switch in our menu either; its terminal rows go with the terminal switch (issue 2335)
-        let without_terminal: Vec<u32> = BACKGROUND.iter().copied().filter(|&id| id != MENU_TERMINAL && id != MENU_TERMINAL_ADMIN).collect();
-        assert_eq!(shown(&BACKGROUND, true, &off), without_terminal);
-
-        // one switch at a time takes away its own rows only
-        let one = |f: fn(&mut MenuPrefs)| {
-            let mut mp = MenuPrefs::default();
-            f(&mut mp);
-            ITEMS.iter().copied().filter(|&id| !classic_extra_shown(id, false, &mp)).collect::<Vec<_>>()
-        };
-        assert_eq!(one(|m| m.open_in_new_tab = false), vec![MENU_NEW_TAB]);
-        assert_eq!(one(|m| m.pin = false), vec![MENU_PIN]);
-        assert_eq!(one(|m| m.terminal = false), vec![MENU_TERMINAL, MENU_TERMINAL_ADMIN]);
-        assert_eq!(one(|m| m.copy_path = false), vec![MENU_COPY_PATH, MENU_COPY_NAME, MENU_COPY_STEM]);
-        assert_eq!(
-            one(|m| m.compress = false),
-            vec![MENU_EXTRACT_HERE, MENU_EXTRACT_SMART, MENU_EXTRACT_TO, MENU_EXTRACT_PICK, MENU_ZIP, MENU_7Z]
-        );
-        assert_eq!(one(|m| m.tags = false), vec![MENU_TAGS]);
-        assert_eq!(one(|m| m.shelf = false), vec![MENU_SHELF]);
-        // the background's Refresh row (issue 3696) goes with our menu's Refresh switch
-        assert!(classic_extra_shown(MENU_REFRESH, true, &on));
-        assert!(!classic_extra_shown(MENU_REFRESH, true, &MenuPrefs { refresh: false, ..MenuPrefs::default() }));
-        // switches the classic menu has no row for change nothing
-        assert!(one(|m| m.open_in_new_window = false).is_empty());
-        assert!(one(|m| m.create_shortcut = false).is_empty());
-        assert!(one(|m| m.select = false).is_empty());
-    }
-
-    /// A new folder or text file from the classic menu ends in a rename box just as Rename does, so the window is brought
-    /// back to the front for it too; the other rows open no box.
-    #[test]
-    fn classic_new_item_outcomes_open_a_rename_box() {
-        use rf_win::ctxmenu::MenuOutcome;
-        assert!(classic_outcome_opens_rename(&MenuOutcome::Rename));
-        assert!(classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_NEW_FOLDER)));
-        assert!(classic_outcome_opens_rename(&MenuOutcome::NewFolder));
-        assert!(classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_NEW_TEXT)));
-        assert!(classic_outcome_opens_rename(&MenuOutcome::NewFile(std::path::PathBuf::from(r"C:\a\New Text Document.txt"))));
-        assert!(!classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_PASTE)));
-        assert!(!classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_TERMINAL)));
-        assert!(!classic_outcome_opens_rename(&MenuOutcome::Dismissed));
-        assert!(!classic_outcome_opens_rename(&MenuOutcome::Invoked("open".into())));
-    }
 
     fn tree(root: &std::path::Path) {
         std::fs::create_dir_all(root.join("Gün1/derin")).unwrap();
@@ -2305,6 +1975,73 @@ mod tests {
         std::fs::remove_file(root.join("b.mp4")).unwrap();
         assert!(unflatten(&rec).is_err());
         assert!(root.join("Gün1/derin/a.mp4").exists() && root.join("Gün1/a.mp4").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Windows reads `x.` as `x` in a plain path, so the file beside the one meant was moved.
+    #[test]
+    fn flattening_moves_the_very_files_whose_names_end_in_a_dot() {
+        use rf_win::wide::as_written;
+        let root = std::env::temp_dir().join(format!("rf-flatten-dot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(as_written(&root));
+        for (file, body) in [("x", "other"), ("sub/x.", "chosen"), ("sub/x", "second"), ("p./f", "in p."), ("p/g", "in p")] {
+            let file = as_written(&root.join(file));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, body).unwrap();
+        }
+        let now = || listing(&as_written(&root));
+        let before = now();
+        let t = fileops::Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false)));
+        let mut rec = Flattened::default();
+        let _ = flatten(&root, &t, &mut rec);
+        let flat = now();
+        let want = [("f", "in p."), ("g", "in p"), ("x", "other"), ("x (2)", "second"), ("x.", "chosen")];
+        assert_eq!(flat, want.map(|(n, b)| (n.to_string(), Some(b.as_bytes().to_vec()))));
+        assert!(rec.moves.iter().all(|(old, new)| old.starts_with(&root) && new.starts_with(&root)), "the paths are kept as they came: {rec:?}");
+        assert!(unflatten(&rec).unwrap());
+        assert_eq!(now(), before);
+        assert!(reflatten(&rec).unwrap());
+        assert_eq!(now(), flat);
+        // gone since: the file beside it does not go back in its place
+        std::fs::remove_file(as_written(&root.join("x."))).unwrap();
+        assert!(unflatten(&rec).is_err());
+        assert_eq!(std::fs::read(as_written(&root.join("x"))).unwrap(), b"other");
+        let _ = std::fs::remove_dir_all(as_written(&root));
+    }
+
+    /// A link whose target is gone does not "exist" for `Path::exists`: a file was moved over it, and undo left one where it was.
+    #[test]
+    #[cfg(windows)]
+    fn flattening_keeps_links_whose_target_is_gone() {
+        let root = std::env::temp_dir().join(format!("rf-flatten-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let link = |at: &str| {
+            let (at, gone) = (root.join(at), root.join("gone"));
+            // (a file link needs a right the user may not have; a junction does not)
+            if std::os::windows::fs::symlink_file(&gone, &at).is_err() {
+                std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&at).arg(&gone).output().unwrap();
+            }
+        };
+        let is_link = |at: &str| root.join(at).symlink_metadata().is_ok_and(|m| m.is_symlink());
+        link("l");
+        link(r"sub\m");
+        std::fs::write(root.join(r"sub\l"), "file").unwrap();
+        assert!(is_link("l") && is_link(r"sub\m"), "the links were made");
+        let t = fileops::Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false)));
+        let mut rec = Flattened::default();
+        let flat = || is_link("l") && is_link("m") && std::fs::read(root.join("l (2)")).is_ok_and(|b| b == b"file");
+        let done = flatten(&root, &t, &mut rec);
+        assert!(flat(), "{done:?} {rec:?}");
+        unflatten(&rec).unwrap();
+        assert!(is_link("l") && is_link(r"sub\m") && std::fs::read(root.join(r"sub\l")).unwrap() == b"file");
+        reflatten(&rec).unwrap();
+        assert!(flat());
+        // a link made since where the file came from is not replaced by it either
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        link(r"sub\l");
+        assert!(unflatten(&rec).is_err());
+        assert!(is_link(r"sub\l") && root.join("l (2)").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
@@ -2381,7 +2118,7 @@ pub(crate) fn drop_on_program(program: PathBuf, files: Vec<PathBuf>, window: &mu
     // COM work must not queue behind the shell STA's own modal drag.
     std::thread::spawn(move || {
         let args = files.iter().map(|p| crate::program_launch::Arg::Path(p.as_os_str().to_owned())).collect();
-        let result = crate::program_launch::launch(program, args, None);
+        let result = crate::program_launch::launch(program, args, Default::default(), crate::program_launch::Rights::AsUser);
         let _ = tx.send((files, result));
     });
     cx.spawn(async move |cx| {

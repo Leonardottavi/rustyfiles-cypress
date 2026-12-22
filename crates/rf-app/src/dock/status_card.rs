@@ -74,11 +74,14 @@ fn arrow(id: SharedString, p: &Palette, icon: L, tip: &'static str, run: Option<
             .cursor_pointer()
             // Tab reaches the arrow, Enter / Space presses it
             .tab_index(0)
+            .focus_visible(p.focus_ring())
+            .role(Role::Button)
+            .aria_label(tip)
             .hover(move |s| s.bg(pressed))
             .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
             .on_click(move |_, _, cx| run(cx))
             .into_any_element(),
-        None => base.opacity(0.3).into_any_element(),
+        None => base.opacity(crate::theme::DISABLED).into_any_element(),
     }
 }
 
@@ -126,7 +129,7 @@ pub(crate) fn card(p: &Palette, s: &Settings, live: bool) -> Div {
             }))
     });
     let inner = v_flex().child(card_body(p, L::ArrowUpDown, t!("Durum simgeleri").into(), Some(desc().into()), None)).children(rows);
-    shell(p).child(if live { inner } else { inner.opacity(0.55) })
+    shell(p).child(if live { inner } else { inner.opacity(crate::theme::DISABLED) })
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@ use windows::Win32::Storage::FileSystem::{GetVolumeInformationW, MOVE_FILE_FLAGS
 use windows::core::PCWSTR;
 
 use crate::fileops::Tracker;
-use crate::wide::{long_path, wide};
+use crate::wide::{long_path, verbatim, wide};
 
 /// The `$I` file's content for an item of `size` bytes that came from `original`, recycled at `deleted` (FILETIME).
 pub fn info_bytes(size: u64, deleted: u64, original: &str) -> Vec<u8> {
@@ -41,9 +41,11 @@ pub fn info_bytes(size: u64, deleted: u64, original: &str) -> Vec<u8> {
 }
 
 /// The name an item gets in the bin, from six characters: `$R` + them + the item's extension (as Windows names them; a folder
-/// with a dot in its name keeps that "extension" too).
+/// with a dot in its name keeps that "extension" too). Dots and spaces at the end stay out: Windows drops them from a plain path, so the
+/// record of `a.` lost its dot while the item kept it, and the two were no pair. The name to restore is the one inside the record.
 pub fn bin_names(item: &Path, six: &str) -> (String, String) {
     let ext = item.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let ext = ext.trim_end_matches(['.', ' ']);
     (format!("$R{six}{ext}"), format!("$I{six}{ext}"))
 }
 
@@ -72,8 +74,10 @@ fn attrs_of(m: &std::fs::Metadata) -> u32 {
 }
 
 /// Bytes in a file or a folder and everything under it (links and junctions are not followed: their targets are not moved).
-/// The second answer says whether the item or anything under it lives only in the cloud. Such a folder is not entered.
+/// The second answer says whether the item or anything under it lives only in the cloud. Such a folder is not entered. Walked by the
+/// `\\?\` name: by the plain one a folder whose name ends in a dot is another folder, or none, and counted as empty.
 fn size_of(p: &Path) -> (u64, bool) {
+    let p = &verbatim(p);
     let Ok(m) = std::fs::symlink_metadata(p) else { return (0, false) };
     let cloud = online_only(attrs_of(&m));
     if !m.is_dir() || cloud {
@@ -102,6 +106,7 @@ fn size_of(p: &Path) -> (u64, bool) {
 /// [`size_of`] with a folder's subfolders shared among a few threads (20 subfolders of 1,000 files: 4.5 ms on one thread, 2.1 ms
 /// on eight).
 pub(crate) fn size_of_parallel(p: &Path) -> (u64, bool) {
+    let p = &verbatim(p);
     let Ok(m) = std::fs::symlink_metadata(p) else { return (0, false) };
     let cloud = online_only(attrs_of(&m));
     if !m.is_dir() || cloud {
@@ -196,11 +201,30 @@ fn owned_by_user_or_system(owner: Option<&str>, user: &str) -> bool {
     matches!(owner, Some(o) if o.eq_ignore_ascii_case(user) || o == "S-1-5-18" || o == "S-1-5-32-544")
 }
 
+/// Why [`recycle_or_why`] left an item.
+#[derive(Debug)]
+pub(crate) enum Left {
+    /// The drive or the bin is not one this way is sure for, or the work was cancelled.
+    NotSure,
+    /// The bin has no room for it.
+    NoRoom,
+    /// Its content, or some of it, lives only in the cloud.
+    Online,
+    /// Windows refused the rename.
+    Failed(std::io::Error),
+}
+
 /// Sends what it can of `paths` to the Recycle Bin by renaming (see the module notes) and returns the rest, for the shell's engine.
 /// Each item done is added to `tracker.results` as (original, its `$R` path), as the engine does. Nothing at all is done (all of
 /// `paths` come back) when the drive or the bin is not one this way is sure for.
 pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
-    let all = || paths.to_vec();
+    recycle_or_why(paths, tracker).into_iter().map(|(p, _)| p).collect()
+}
+
+/// [`recycle`], with why each item was left.
+pub(crate) fn recycle_or_why(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<(PathBuf, Left)> {
+    let left = |why: fn() -> Left| paths.iter().map(|p| (p.clone(), why())).collect::<Vec<_>>();
+    let all = || left(|| Left::NotSure);
     let Some(root) = paths.first().and_then(|p| drive_root(p)) else { return all() };
     if paths.iter().any(|p| drive_root(p).as_deref() != Some(root.as_str())) || !crate::organize::on_fixed_drive(Path::new(&root)) || !is_ntfs(&root) {
         return all();
@@ -230,7 +254,7 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     let settings = crate::organize::bin_settings(Path::new(&root));
     let Some(already) = held_in(&bin).or_else(|| bin_size(&root)) else { return all() };
     if !crate::organize::bin_accepts(settings, already + sizes.iter().filter(|(_, cloud)| !cloud).map(|(size, _)| size).sum::<u64>()) {
-        return all();
+        return if settings.disabled { all() } else { left(|| Left::NoRoom) };
     }
 
     let mut rest = Vec::new();
@@ -238,23 +262,23 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     let mut seed = deleted ^ (std::process::id() as u64).rotate_left(32);
     for (i, (p, &(size, cloud))) in paths.iter().zip(&sizes).enumerate() {
         if tracker.cancel.load(Ordering::Relaxed) {
-            rest.extend_from_slice(&paths[i..]);
+            rest.extend(paths[i..].iter().map(|p| (p.clone(), Left::NotSure)));
             break;
         }
         (tracker.on_progress)(paths.len() as u32, i as u32, p.file_name().map(|n| n.to_string_lossy().into_owned()));
         if cloud {
             // The Windows engine takes it: renaming it into the bin would fetch its whole content first (issue 2833).
-            rest.push(p.clone());
+            rest.push((p.clone(), Left::Online));
             continue;
         }
         let original = p.to_string_lossy();
         let original = original.strip_prefix(r"\\?\").unwrap_or(&original).to_string();
         match recycle_one(p, &original, size, deleted, &bin, &mut seed) {
-            Some(r) => {
+            Ok(r) => {
                 notify_gone(p, r.is_dir);
                 tracker.results.lock().unwrap().push((p.clone(), r.path));
             }
-            None => rest.push(p.clone()),
+            Err(e) => rest.push((p.clone(), Left::Failed(e))),
         }
     }
     (tracker.on_progress)(paths.len() as u32, (paths.len() - rest.len()) as u32, None);
@@ -291,9 +315,9 @@ struct Done {
 }
 
 /// One item: its `$I` written first, then the item renamed to its `$R` name; when the rename fails the `$I` goes again and
-/// `None` says the engine is to try.
-fn recycle_one(p: &Path, original: &str, size: u64, deleted: u64, bin: &Path, seed: &mut u64) -> Option<Done> {
-    let is_dir = std::fs::symlink_metadata(p).ok()?.is_dir();
+/// the error says why.
+fn recycle_one(p: &Path, original: &str, size: u64, deleted: u64, bin: &Path, seed: &mut u64) -> std::io::Result<Done> {
+    let is_dir = std::fs::symlink_metadata(verbatim(p))?.is_dir();
     for _ in 0..20 {
         *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let (r, i) = bin_names(p, &six_of(*seed >> 16));
@@ -302,22 +326,22 @@ fn recycle_one(p: &Path, original: &str, size: u64, deleted: u64, bin: &Path, se
             continue;
         }
         // (create_new: never over another item's record)
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&i).ok()?;
-        if std::io::Write::write_all(&mut f, &info_bytes(size, deleted, original)).is_err() {
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&i)?;
+        if let Err(e) = std::io::Write::write_all(&mut f, &info_bytes(size, deleted, original)) {
             drop(f);
             let _ = std::fs::remove_file(&i);
-            return None;
+            return Err(e);
         }
         drop(f);
         let (from, to) = (long_path(p), long_path(&r));
         // (no flags: a rename on the same drive, never over something, never a copy)
-        if unsafe { MoveFileExW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()), MOVE_FILE_FLAGS(0)) }.is_ok() {
-            return Some(Done { path: r, is_dir });
-        }
+        let Err(e) = (unsafe { MoveFileExW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()), MOVE_FILE_FLAGS(0)) }) else {
+            return Ok(Done { path: r, is_dir });
+        };
         let _ = std::fs::remove_file(&i);
-        return None;
+        return Err(std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF));
     }
-    None
+    Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
 /// `SHUpdateRecycleBinIcon`: Windows looks at the bins again and sets the bin's full / empty state, which the desktop's icon and
@@ -351,8 +375,12 @@ pub(crate) fn notify_bin() {
     }
 }
 
-/// Tells open folder windows (Explorer's, the desktop) that the item is gone, as the engine does.
+/// Tells open folder windows (Explorer's, the desktop) that the item is gone, as the engine does. For one whose name Windows takes for
+/// another item's they are told to look at the folder again: they would take the other one off their lists.
 fn notify_gone(p: &Path, is_dir: bool) {
+    if crate::wide::reads_as_another(p) {
+        return p.parent().into_iter().for_each(crate::shell::notify_updated);
+    }
     use windows::Win32::UI::Shell::{SHCNE_DELETE, SHCNE_RMDIR, SHCNF_PATHW, SHChangeNotify};
     let w = wide(p);
     unsafe { SHChangeNotify(if is_dir { SHCNE_RMDIR } else { SHCNE_DELETE }, SHCNF_PATHW, Some(w.as_ptr().cast()), None) };
@@ -379,9 +407,13 @@ mod tests {
             std::fs::write(d.join("deeper").join("b.bin"), vec![1u8; 10]).unwrap();
         }
         std::fs::write(tree.join("top.bin"), [1u8; 7]).unwrap();
+        // (a folder a plain listing does not find: counted as empty, an item too large for the bin was taken for one that fits)
+        let spaced = super::verbatim(&tree).join("part.");
+        std::fs::create_dir(&spaced).unwrap();
+        std::fs::write(spaced.join("c.bin"), [1u8; 1000]).unwrap();
         assert_eq!(super::size_of_parallel(&tree), super::size_of(&tree));
-        assert_eq!(super::size_of(&tree), (7 + (100 + 101 + 102 + 103 + 104) + 5 * 10, false));
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(super::size_of(&tree), (7 + (100 + 101 + 102 + 103 + 104) + 5 * 10 + 1000, false));
+        let _ = std::fs::remove_dir_all(super::verbatim(&dir));
     }
 
     /// Issue 2833: an online only file was downloaded before it reached the bin.
@@ -472,6 +504,32 @@ mod tests {
         let s = six_of(u64::MAX);
         assert_eq!(s.len(), 6);
         assert!(s.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
+    }
+
+    /// The record lost the dot of its name and the item kept it: the bin did not list the item, and an undo did not bring it back.
+    #[test]
+    fn an_item_whose_name_ends_in_a_dot_has_its_record_and_comes_back() {
+        let dir = std::env::temp_dir().join(format!("rf-recycle-dot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(verbatim(&dir));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let mut seed = 7;
+        for name in ["a.txt.", "b.txt ", "data. .", "plain.txt"] {
+            let (p, sibling) = (dir.join(name), dir.join(name.trim_end_matches(['.', ' '])));
+            std::fs::write(&sibling, "sibling").unwrap();
+            std::fs::write(verbatim(&p), "selected").unwrap();
+            let original = p.to_string_lossy().into_owned();
+            let done = recycle_one(&p, &original, 8, 0, &bin, &mut seed).unwrap();
+            let record = done.path.with_file_name(done.path.file_name().unwrap().to_str().unwrap().replacen("$R", "$I", 1));
+            // (as every reader of the bin asks for them: by the plain path)
+            assert_eq!(std::fs::read(&done.path).unwrap(), b"selected", "{name:?}");
+            assert_eq!(crate::recycle::parse_info_record(&std::fs::read(&record).unwrap()).unwrap().original, original);
+            assert_eq!(crate::recycle::restore_moved(&[(p.clone(), done.path)], &|| false).done, 1, "{name:?}");
+            assert_eq!(std::fs::read(verbatim(&p)).unwrap(), b"selected");
+            assert!(name == "plain.txt" || std::fs::read(&sibling).unwrap() == b"sibling");
+            assert_eq!(std::fs::read_dir(&bin).unwrap().count(), 0, "{name:?}");
+        }
+        std::fs::remove_dir_all(verbatim(&dir)).unwrap();
     }
 
     #[test]

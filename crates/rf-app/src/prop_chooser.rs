@@ -189,7 +189,7 @@ impl ChooserView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(4.))
+                                    .rounded(theme::RADIUS_XS)
                                     .border_1()
                                     .when(on, |d| d.bg(p.accent).border_color(p.accent))
                                     .when(!on, |d| d.border_color(p.text_tertiary))
@@ -226,7 +226,7 @@ impl Render for ChooserView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(hsla(0., 0., 0., 0.35))
+            .bg(theme::SCRIM_MODAL)
             // (the pointer over the dialog is not over the folder behind it: a turn of the wheel here scrolled the file list as
             // well, a Discord report on 1.0.0)
             .occlude()
@@ -244,11 +244,7 @@ impl Render for ChooserView {
                     .w(px(560.))
                     .h(px(520.))
                     .max_h(relative(0.9))
-                    .rounded(theme::RADIUS)
-                    .bg(p.card_bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .shadow_lg()
+                    .map(|d| p.float_card(d))
                     .overflow_hidden()
                     .text_color(p.text)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -295,11 +291,13 @@ impl Render for ChooserView {
                                     .text_sm()
                                     .bg(p.accent)
                                     .text_color(p.accent_text)
-                                    .hover(|s| s.opacity(0.9))
+                                    .hover(|s| p.dialog_primary_hover(s))
+                                    .active(|s| s.bg(p.dialog_colored_button(p.accent, true)))
                                     .child(t!("Bitti"))
                                     .on_click(cx.listener(|_, _, window, cx| close(window, cx))),
                             ),
-                    ),
+                    )
+                    .map(|card| theme::arrive(card, "prop-chooser-in", true)),
             )
     }
 }

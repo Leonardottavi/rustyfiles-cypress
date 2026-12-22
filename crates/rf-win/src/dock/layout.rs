@@ -43,14 +43,61 @@ impl Rect {
     pub const fn contains(&self, x: i32, y: i32) -> bool {
         x >= self.left && x < self.right && y >= self.top && y < self.bottom
     }
+
+    /// Mirrored on the screen's x = 0 line. What a dock on the left edge does is what one on the right edge does with everything
+    /// it is given mirrored, and the answer mirrored back.
+    pub const fn mirrored(&self) -> Rect {
+        Rect { left: -self.right, top: self.top, right: -self.left, bottom: self.bottom }
+    }
 }
 
-/// Convert between screen coordinates and the dock's along-edge/inward axes.
-/// The right edge's along-edge coordinate is screen Y. This conversion is its own inverse.
+/// Screen coordinates to the dock's own axes: x runs along the edge (left to right, or top to bottom at a side edge), y runs
+/// OUTWARD, to the screen edge the dock stands at, so that every edge is laid out as the bottom one is. [`from_edge_axes`] is the
+/// way back; the two are the same swap at the right edge but not at the left one, whose outward axis is the screen's x negated.
 pub fn edge_axes(rect: Rect, edge: DockEdge) -> Rect {
     match edge {
         DockEdge::Bottom => rect,
+        DockEdge::Left => Rect::new(rect.top, -rect.right, rect.bottom, -rect.left),
         DockEdge::Right => Rect::new(rect.top, rect.left, rect.bottom, rect.right),
+    }
+}
+
+/// The dock's own axes ([`edge_axes`]) back to screen coordinates.
+pub fn from_edge_axes(rect: Rect, edge: DockEdge) -> Rect {
+    match edge {
+        DockEdge::Bottom => rect,
+        DockEdge::Left => Rect::new(-rect.bottom, rect.left, -rect.top, rect.right),
+        DockEdge::Right => Rect::new(rect.top, rect.left, rect.bottom, rect.right),
+    }
+}
+
+/// A point of the screen in the dock's own axes ([`edge_axes`]): it lies in a converted rectangle exactly when the point lies in the
+/// rectangle (a pixel is one wide, so the left edge's negated x is one less).
+pub fn edge_point((x, y): (i32, i32), edge: DockEdge) -> (i32, i32) {
+    match edge {
+        DockEdge::Bottom => (x, y),
+        DockEdge::Left => (y, -x - 1),
+        DockEdge::Right => (y, x),
+    }
+}
+
+/// A point inside a window (or an element) `width` wide, in the dock's own axes, in the same unit: along the edge from its start, and
+/// outward from its inner side. `pixel`: a device pixel in that unit. As in [`edge_point`], the point is the pixel's near side: without
+/// it a pointer thrown to the very edge of the screen would be one past the window at the left, and on nothing.
+pub fn edge_point_in((x, y): (f32, f32), width: f32, pixel: f32, edge: DockEdge) -> (f32, f32) {
+    match edge {
+        DockEdge::Bottom => (x, y),
+        DockEdge::Left => (y, width - x - pixel),
+        DockEdge::Right => (y, x),
+    }
+}
+
+/// The side of an island's glass that looks into the screen, away from the edge the dock stands at: what a pop-up stands off from.
+pub fn inner_side(glass: Rect, edge: DockEdge) -> i32 {
+    match edge {
+        DockEdge::Bottom => glass.top,
+        DockEdge::Left => glass.right,
+        DockEdge::Right => glass.left,
     }
 }
 
@@ -246,29 +293,29 @@ pub fn islands_sized(work: Rect, scale: f32, side_scale: f32, widths: Widths, si
 pub fn islands_on_edge(work: Rect, scale: f32, widths: Widths, side_height: f32, edge: DockEdge) -> Islands {
     let layout = islands_with(edge_axes(work, edge), scale, widths, side_height);
     Islands {
-        left: edge_axes(layout.left, edge),
-        middle: edge_axes(layout.middle, edge),
-        right: edge_axes(layout.right, edge),
+        left: from_edge_axes(layout.left, edge),
+        middle: from_edge_axes(layout.middle, edge),
+        right: from_edge_axes(layout.right, edge),
     }
 }
 
 /// Place the three islands along an edge with an independent dock unit `side_scale` for the side islands.
-/// On `DockEdge::Right` with `side_tall`, side islands keep their own scaled column width (`px(MIDDLE_HEIGHT, side_scale)`) so
+/// On a vertical dock with `side_tall`, side islands keep their own scaled column width (`px(MIDDLE_HEIGHT, side_scale)`) so
 /// vertical content like the clock never gets squeezed into a narrow `SIDE_HEIGHT` column when `side_scale > scale`.
 /// `apps_left`: the middle island stands right beside the left one instead of in the middle of the edge (the bottom edge only; issue 2004).
 /// `left_centred`: the left island stands this many design units before the middle one and the two are centred together (the bottom
 /// edge only, and not with `apps_left`, which already puts the two side by side; issue 971). `None`: the left island at the edge.
 pub fn islands_sized_on_edge(work: Rect, scale: f32, side_scale: f32, widths: Widths, side_tall: bool, edge: DockEdge, apps_left: bool, left_centred: Option<f32>) -> Islands {
-    let side_base = if edge == DockEdge::Right && side_tall { MIDDLE_HEIGHT } else { SIDE_HEIGHT };
+    let side_base = if edge.is_vertical() && side_tall { MIDDLE_HEIGHT } else { SIDE_HEIGHT };
     // A vertical dock's side columns are as wide as their OWN size makes them, not at least the middle island: smaller side islands
     // kept the dock's width and only their text got smaller (cheyckit on Discord, 2026-12-13).
-    let at_least_middle = side_tall && edge != DockEdge::Right;
+    let at_least_middle = side_tall && !edge.is_vertical();
     let bottom = edge == DockEdge::Bottom;
     let layout = islands_sized_cross(edge_axes(work, edge), scale, side_scale, widths, at_least_middle, side_base, apps_left && bottom, left_centred.filter(|_| bottom));
     Islands {
-        left: edge_axes(layout.left, edge),
-        middle: edge_axes(layout.middle, edge),
-        right: edge_axes(layout.right, edge),
+        left: from_edge_axes(layout.left, edge),
+        middle: from_edge_axes(layout.middle, edge),
+        right: from_edge_axes(layout.right, edge),
     }
 }
 
@@ -325,7 +372,7 @@ pub fn placements(islands: &Islands, monitor: Rect, scale: f32, shadow: bool) ->
     Placements { left: make(islands.left, edge, edge), middle: make(islands.middle, edge + reserve, head), right: make(islands.right, edge, edge) }
 }
 
-/// On the right edge, transparent headroom extends inward while the widening room runs vertically.
+/// On a side edge, transparent headroom extends inward while the widening room runs vertically.
 pub fn placements_on_edge(islands: &Islands, monitor: Rect, scale: f32, shadow: bool, edge: DockEdge) -> Placements {
     let logical = Islands {
         left: edge_axes(islands.left, edge),
@@ -334,8 +381,8 @@ pub fn placements_on_edge(islands: &Islands, monitor: Rect, scale: f32, shadow: 
     };
     let p = placements(&logical, edge_axes(monitor, edge), scale, shadow);
     let physical = |p: Placement| Placement {
-        window: edge_axes(p.window, edge),
-        glass: edge_axes(p.glass, edge),
+        window: from_edge_axes(p.window, edge),
+        glass: from_edge_axes(p.glass, edge),
     };
     Placements { left: physical(p.left), middle: physical(p.middle), right: physical(p.right) }
 }
@@ -383,7 +430,7 @@ pub fn placement_area(work: Rect, band: Option<Rect>, monitor: Rect) -> Rect {
 }
 
 pub fn placement_area_on_edge(work: Rect, band: Option<Rect>, monitor: Rect, edge: DockEdge) -> Rect {
-    edge_axes(placement_area(edge_axes(work, edge), band.map(|b| edge_axes(b, edge)), edge_axes(monitor, edge)), edge)
+    from_edge_axes(placement_area(edge_axes(work, edge), band.map(|b| edge_axes(b, edge)), edge_axes(monitor, edge)), edge)
 }
 
 #[cfg(test)]
@@ -487,6 +534,52 @@ mod tests {
         let reserve = Rect::new(-80, 100, 0, 1540);
         let usable = Rect::new(-1920, 100, -80, 1540);
         assert_eq!(placement_area_on_edge(usable, Some(reserve), work, DockEdge::Right), work);
+    }
+
+    /// Everything the left dock places is the right dock's, mirrored to the pixel; and the way into the dock's axes and the way out of
+    /// them undo each other, for rectangles and for points.
+    #[test]
+    fn left_is_the_mirror_of_right() {
+        let monitor = Rect::new(-1920, 100, 0, 1541);
+        let widths = Widths { left: 121.0, middle: 400.0, right: 203.0 };
+        // (a work area another toolbar has cut on the left; the right dock gets the mirrored one)
+        for work in [monitor, Rect::new(-1871, 100, 0, 1500)] {
+            for (scale, side_scale) in [(1.0, 1.0), (1.25, 0.75), (1.5, 1.5), (0.85, 1.25)] {
+                for tall in [false, true] {
+                    let place = |work: Rect, edge| {
+                        let i = islands_sized_on_edge(work, scale, side_scale, widths, tall, edge, false, None);
+                        (i, growth_room_on_edge(&i, scale, edge))
+                    };
+                    let (l, l_room) = place(work, DockEdge::Left);
+                    let (r, r_room) = place(work.mirrored(), DockEdge::Right);
+                    assert_eq!([l.left, l.middle, l.right].map(|g| g.mirrored()), [r.left, r.middle, r.right]);
+                    assert_eq!(l_room, r_room);
+                    assert_eq!(l.middle.left, work.left + px(MARGIN_BOTTOM, scale));
+                    assert!(((l.middle.top + l.middle.bottom) - (work.top + work.bottom)).abs() <= 1, "centred on the height");
+                    for shadow in [false, true] {
+                        let lp = placements_on_edge(&l, monitor, scale, shadow, DockEdge::Left);
+                        let rp = placements_on_edge(&r, monitor.mirrored(), scale, shadow, DockEdge::Right);
+                        for (a, b) in [(lp.left, rp.left), (lp.middle, rp.middle), (lp.right, rp.right)] {
+                            assert_eq!((a.window.mirrored(), a.glass.mirrored()), (b.window, b.glass));
+                        }
+                    }
+                }
+            }
+        }
+        let (band, usable) = (Rect::new(-1920, 100, -1840, 1541), Rect::new(-1840, 100, 0, 1541));
+        assert_eq!(placement_area_on_edge(usable, Some(band), monitor, DockEdge::Left), monitor);
+
+        let r = Rect::new(-7, 3, 5, 40);
+        for edge in [DockEdge::Bottom, DockEdge::Left, DockEdge::Right] {
+            let axes = edge_axes(r, edge);
+            assert_eq!(from_edge_axes(axes, edge), r);
+            for p in [(-8, 3), (-7, 3), (4, 39), (5, 39), (4, 40), (-7, 2)] {
+                let (a, o) = edge_point(p, edge);
+                assert_eq!(axes.contains(a, o), r.contains(p.0, p.1), "{edge:?} {p:?}");
+                let inside = ((p.0 - r.left) as f32, (p.1 - r.top) as f32);
+                assert_eq!(edge_point_in(inside, r.width() as f32, 1.0, edge), ((a - axes.left) as f32, (o - axes.top) as f32));
+            }
+        }
     }
 
     #[test]

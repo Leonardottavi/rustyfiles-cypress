@@ -187,12 +187,34 @@ pub fn list() -> anyhow::Result<Vec<RecycleItem>> {
 /// Restores `items` to their original locations by invoking the shell's "undelete" verb
 /// (name-collision prompts come from the shell). Do not silently restore only part of a selection.
 pub fn restore(items: &[RecycleItem]) -> anyhow::Result<()> {
-    if items.is_empty() {
-        return Ok(());
+    // An item whose old path Windows takes for another item's goes back our own way: the shell would put it at the other's name.
+    let mut ours = Vec::new();
+    let mut shells = Vec::new();
+    for item in items {
+        let bin = PathBuf::from(&item.parsing_path);
+        match original_of(&bin).filter(|o| crate::wide::reads_as_another(o)) {
+            Some(original) => ours.push((original, bin)),
+            None => shells.push(item.clone()),
+        }
     }
-    // the bin's verb runs the shell's file engine: with no shell window it would sit in its own progress window for ever
-    refuse_without_shell(crate::engine_guard::Op::RestoreFromBin)?;
-    invoke_on(items, s!("undelete"))
+    if !shells.is_empty() {
+        // the bin's verb runs the shell's file engine: with no shell window it would sit in its own progress window for ever
+        refuse_without_shell(crate::engine_guard::Op::RestoreFromBin)?;
+        invoke_on(&shells, s!("undelete"))?;
+    }
+    let r = restore_moved(&ours, &|| false);
+    anyhow::ensure!(r.gone == 0, crate::tr::tr("Öğeler Geri Dönüşüm Kutusu'nda bulunamadı"));
+    anyhow::ensure!(
+        r.taken.is_empty(),
+        crate::tr::tr("{n} öğe geri yüklenemedi: eski yerinde aynı adda bir öğe var ya da taşınamadı. Geri Dönüşüm Kutusu'nda duruyor.").replace("{n}", &r.taken.len().to_string())
+    );
+    Ok(())
+}
+
+/// Where the item at `bin` (`$R…`) was deleted from, as its record says it.
+fn original_of(bin: &Path) -> Option<PathBuf> {
+    let record = read_record(std::fs::File::open(info_record_of(bin)?).ok()?).ok()??;
+    Some(record.original.into())
 }
 
 /// What [`restore_moved`] did.
@@ -212,24 +234,27 @@ pub struct Restored {
 ///
 /// Issue 571: the undo of a delete ran the shell's verb, which never came back when the items were no longer in the bin (it waited on
 /// something nobody saw), and Cancel could not reach into it; the Status Center showed the restore running for ever.
+///
+/// By the `\\?\` names: the old place of `a.txt.` is not taken by an `a.txt`.
 pub fn restore_moved(pairs: &[(std::path::PathBuf, std::path::PathBuf)], cancel: &dyn Fn() -> bool) -> Restored {
     let mut out = Restored::default();
     for (orig, bin) in pairs {
         if cancel() {
             break;
         }
-        if std::fs::symlink_metadata(bin).is_err() {
+        let (to, from) = (crate::wide::verbatim(orig), crate::wide::verbatim(bin));
+        if std::fs::symlink_metadata(&from).is_err() {
             out.gone += 1;
             continue;
         }
-        if std::fs::symlink_metadata(orig).is_ok() {
+        if std::fs::symlink_metadata(&to).is_ok() {
             out.taken.push((orig.clone(), bin.clone()));
             continue;
         }
-        if let Some(dir) = orig.parent() {
+        if let Some(dir) = to.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        match std::fs::rename(bin, orig) {
+        match std::fs::rename(&from, &to) {
             Ok(()) => {
                 out.done += 1;
                 if let Some(info) = info_record_of(bin) {
@@ -736,6 +761,31 @@ fn keys_of_dirs(dirs: &[PathBuf]) -> anyhow::Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    /// The bin's "restore" of an item whose name ends in a dot is ours: the shell puts it at the name without the dot, another item's.
+    #[test]
+    fn an_item_whose_name_ends_in_a_dot_is_restored_as_written() {
+        let dir = std::env::temp_dir().join(format!("rf-restore-dot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "sibling").unwrap();
+        std::fs::write(dir.join("$RABC123"), "selected").unwrap();
+        let original = dir.join("a.txt.");
+        std::fs::write(dir.join("$IABC123"), crate::fastrecycle::info_bytes(8, 0, original.to_str().unwrap())).unwrap();
+        let item = super::RecycleItem {
+            name: "a.txt.".into(),
+            original_location: dir.to_string_lossy().into_owned(),
+            deleted_ms: 0,
+            size: 8,
+            parsing_path: dir.join("$RABC123").to_string_lossy().into_owned(),
+            is_dir: false,
+        };
+        let r = crate::engine_guard::with_no_shell(|| super::restore(std::slice::from_ref(&item)));
+        assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"sibling");
+        r.unwrap();
+        assert_eq!(std::fs::read(crate::wide::verbatim(&original)).unwrap(), b"selected");
+        assert!(!dir.join("$IABC123").exists());
+        std::fs::remove_dir_all(crate::wide::verbatim(&dir)).unwrap();
+    }
+
     /// Issue 4722: on FAT and exFAT the bin's files stand in the bin's root, on NTFS in the user's own folder.
     #[test]
     fn a_fat_volume_keeps_its_bin_files_in_the_bin_root() {

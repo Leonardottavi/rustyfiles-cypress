@@ -259,7 +259,7 @@ impl Render for BinSettingsDialog {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(4.))
+                            .rounded(theme::RADIUS_XS)
                             .when(confirm, |d| d.bg(p.accent))
                             .when(!confirm, |d| d.border_1().border_color(p.text_secondary))
                             .when(confirm, |d| d.child(Icon::new(L::Check).size(px(12.)).text_color(p.accent_text))),
@@ -291,8 +291,9 @@ impl Render for BinSettingsDialog {
                 .text_sm()
                 .when(primary, |d| d.bg(p.accent).text_color(p.accent_text))
                 .when(!primary, |d| d.bg(p.hover).text_color(p.text).border_1().border_color(p.border))
-                .when(enabled, |d| d.hover(|s| s.opacity(0.9)).cursor_pointer())
-                .when(!enabled, |d| d.opacity(0.5))
+                .when(enabled && primary, |d| d.cursor_pointer().hover(|s| p.dialog_primary_hover(s)).active(|s| s.bg(p.dialog_colored_button(p.accent, true))))
+                .when(enabled && !primary, |d| d.cursor_pointer().hover(|s| s.bg(p.dialog_button_hover())).active(|s| s.bg(p.dialog_button_pressed())))
+                .when(!enabled, |d| d.opacity(theme::DISABLED))
                 .child(label)
         };
         div()
@@ -302,7 +303,9 @@ impl Render for BinSettingsDialog {
             .flex()
             .items_center()
             .justify_center()
-            .bg(hsla(0., 0., 0., 0.35))
+            .bg(theme::SCRIM_MODAL)
+            // (the pointer over the dialog is not over the folder behind it)
+            .occlude()
             .track_focus(&self.focus)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
@@ -317,11 +320,7 @@ impl Render for BinSettingsDialog {
                     .w(px(520.))
                     .max_w(relative(0.94))
                     .max_h(relative(0.92))
-                    .rounded(theme::RADIUS)
-                    .bg(p.card_bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .shadow_lg()
+                    .map(|d| p.float_card(d))
                     .overflow_hidden()
                     .text_color(p.text)
                     .child(div().flex_shrink_0().px_6().pt_6().pb_3().text_lg().font_weight(FontWeight::SEMIBOLD).child(t!("Geri Dönüşüm Kutusu ayarları")))
@@ -349,7 +348,8 @@ impl Render for BinSettingsDialog {
                             .border_color(p.divider)
                             .child(button("bin-save", t!("Kaydet"), true, ready).on_click(cx.listener(|this, _, _, cx| this.save(cx))))
                             .child(button("bin-cancel", t!("İptal"), false, true).on_click(cx.listener(|this, _, _, cx| this.close(None, cx)))),
-                    ),
+                    )
+                    .map(|card| theme::arrive(card, "bin-settings-in", true)),
             )
     }
 }

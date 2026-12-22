@@ -914,6 +914,8 @@ pub enum FolderEvent {
     StartFilter(String),
     /// Typing in the list with "Typing in a folder" set to the search box: the first letters, for the box.
     StartSearch(String),
+    /// Another place is shown and the filter typed for the one before is gone: the search box follows.
+    PlaceChanged,
 }
 
 /// What a screen reader says after an item's name: what it is, its size and when it changed ("JPEG image, 2.1 MB, 3/12/2026").
@@ -1304,6 +1306,40 @@ fn patch_entries(old: &[Entry], found: Vec<(String, Option<Entry>)>, old_ranks: 
 /// count, see `apply`).
 const SORT_OFF_THREAD_FROM: usize = 20_000;
 
+/// Entries up to which every group of a streaming listing makes the view again.
+const STREAM_SORT_EACH: usize = 2_000;
+
+/// What a group of entries that arrived while the listing still streams in does to the view.
+#[derive(Debug, PartialEq, Eq)]
+enum StreamStep {
+    /// Filtered, sorted and grouped again, all of them.
+    Rebuild,
+    /// Shown later: at the next rebuild or at the end of the listing, and after this time at the latest.
+    Hold(Duration),
+    /// Put under the others as they came; the end of the listing sorts them.
+    Append,
+}
+
+/// The longest that entries which arrived wait for a rebuild, unless rebuilding is slow (see `stream_step`).
+const STREAM_HOLD: Duration = Duration::from_secs(1);
+
+/// The step for `len` entries of which the view already covers `viewed`, the oldest of the others for `waited`. A rebuild sorts
+/// everything on the interface thread, so past a small folder there is one only when the count has doubled: one per group took longer
+/// than the listing itself. A slow search or listing may take minutes to double, so what it found is shown after [`STREAM_HOLD`] at
+/// the latest, or after ten times what the last rebuild took (`cost`), which leaves the thread free for the rest. A huge folder
+/// without groups is not sorted at all until its end.
+fn stream_step(len: usize, viewed: usize, grouped: bool, waited: Duration, cost: Duration) -> StreamStep {
+    if len > SORT_OFF_THREAD_FROM && !grouped {
+        return StreamStep::Append;
+    }
+    let left = STREAM_HOLD.max(cost * 10).saturating_sub(waited);
+    if len <= STREAM_SORT_EACH || len >= viewed * 2 || left.is_zero() {
+        StreamStep::Rebuild
+    } else {
+        StreamStep::Hold(left)
+    }
+}
+
 /// Whether a sort of `len` entries is made on a background thread. Not when the order needs more than the entries (ranks of a tag or
 /// path sort, a grouping by tag, folder or property column): those are made with the view's own state.
 fn sorts_off_thread(len: usize, group: GroupBy, sort: SortSpec) -> bool {
@@ -1422,7 +1458,67 @@ enum Msg {
     /// Where new items of the library being listed go (its file, the folder): known once the library is read, which the places do not
     /// do for a sidebar that shows no libraries.
     LibrarySave(PathBuf, PathBuf),
-    Done(Result<usize, String>),
+    Done(Result<usize, LoadError>),
+}
+
+/// Why a listing failed. A folder's own listing keeps its [`rf_win::ListError`], so that what follows from it is decided by what
+/// happened and not by the words shown for it; the other sources (an archive, a server, the shell) only have a text.
+enum LoadError {
+    List(rf_win::ListError),
+    Text(String),
+}
+
+impl LoadError {
+    fn text(&self) -> String {
+        match self {
+            LoadError::List(e) => e.to_string(),
+            LoadError::Text(t) => t.clone(),
+        }
+    }
+}
+
+impl From<rf_win::ListError> for LoadError {
+    fn from(e: rf_win::ListError) -> Self {
+        LoadError::List(e)
+    }
+}
+
+impl From<String> for LoadError {
+    fn from(t: String) -> Self {
+        LoadError::Text(t)
+    }
+}
+
+/// What the end of a soft reload does with the list on the screen.
+#[derive(Debug, PartialEq, Eq)]
+enum SoftEnd {
+    /// The new listing takes its place.
+    SwapIn,
+    /// The folder shown is gone: the one above it is opened.
+    StepUp,
+    /// The reading failed: the list stays, with the reason under it (none when the reading was only stopped).
+    Keep(Option<String>),
+}
+
+/// A failed reading may have sent nothing or only a part of the folder, so it never replaces the list. Only the folder itself being
+/// gone leads to the one above: a server that cannot be reached says "not found" too, and its tab stays where it is.
+fn soft_end(r: Result<usize, LoadError>) -> SoftEnd {
+    match r {
+        Ok(_) => SoftEnd::SwapIn,
+        Err(LoadError::List(rf_win::ListError::NotFound)) => SoftEnd::StepUp,
+        Err(LoadError::List(rf_win::ListError::Cancelled)) => SoftEnd::Keep(None),
+        Err(e) => {
+            let e = e.text();
+            // (these two are a question for the user in code, not words. Nothing is asked from the background, F5 asks)
+            SoftEnd::Keep(Some(if e.starts_with(crate::archive_view::PASSWORD_MARK) {
+                t!("Bu arşiv parola ile korunuyor").to_string()
+            } else if rf_win::sftp::Question::decode(&e).is_some() {
+                t!("SFTP server is waiting for an answer").to_string()
+            } else {
+                e
+            }))
+        }
+    }
 }
 
 /// The step a search is on.
@@ -1738,8 +1834,12 @@ pub struct FolderView {
     /// result is used only while nothing else has started or installed a view since.
     view_task: Option<Task<()>>,
     view_job: u64,
-    /// Entries when the grouped view was last rebuilt during a listing (see `apply`).
-    grouped_at: usize,
+    /// How many of the entries the view was made from: a listing under way may have brought more since (see `stream_step`).
+    viewed: usize,
+    /// Since when entries wait outside the view, and the timer that shows them. `None`: the view covers them all.
+    stream_held: Option<(Instant, Task<()>)>,
+    /// How long the last rebuild during a listing took.
+    stream_cost: Duration,
     /// Whether any entry is a cloud file, for the entries generation it was worked out for (the
     /// Sync column; asked several times per frame).
     cloud_cache: std::cell::Cell<Option<(u64, bool)>>,
@@ -1925,6 +2025,15 @@ pub struct FolderView {
     load_serial: u64,
     /// Entries of an in-flight background refresh (swapped in atomically when complete).
     soft_pending: Option<Vec<Entry>>,
+    /// The folder changed while it was being read (its first listing or that refresh): it is read once more afterwards.
+    soft_again: bool,
+    /// The pause before that reading (see `soft_reload_over`).
+    soft_wait: Option<Task<()>>,
+    /// Why the last background refresh failed: the list on the screen is the one from before it, and a line under the list says so
+    /// until the folder is read again.
+    refresh_error: Option<String>,
+    /// The items of each delete whose places are being looked up, before its question (`ops.rs`, `delete_paths`).
+    pub(crate) deletes_planned: Vec<Vec<PathBuf>>,
     /// When Space opened Quick Look (a long press closes it again on release).
     space_hold: Option<Instant>,
     /// When the current soft reload (watcher) started (for the live trace).
@@ -2004,7 +2113,8 @@ pub struct FolderView {
     drag_origin: Option<RowPress>,
     /// Windows' own menu (Shift and a right click) is open over this list: the items' details cards are held back, as they are
     /// under our own menu (issue 310: the card of the item under the pointer stood behind that menu).
-    pub(crate) native_menu: bool,
+    /// Holds what that menu is of.
+    pub(crate) native_menu: Option<crate::ctx_menu::Subject>,
     /// Settings › "Prepare the menu ahead": the menu built while the pointer rested on an item, and the count that tells a rest
     /// that is still the latest (see `ctx_menu::menu_prefetch_hover`).
     pub(crate) prepared_menu: Option<crate::ctx_menu::PreparedMenu>,
@@ -2119,7 +2229,8 @@ mod running_scan_tests {
 /// cursor and the scroll place (issue 3908). Only a plain folder: a search, a tag, a library, Home, the
 /// bin and the other pages have their own reading, and inside an archive or on a remote place a failed
 /// listing has a question or an error to show that the soft swap would swallow. A listing already under
-/// way and a place showing an error take the hard load, as before.
+/// way and a place showing an error take the hard load, as before; so does one whose last background
+/// refresh failed, because only the hard load may ask for a network sign in.
 fn refresh_keeps_place(location: &Location, loading: bool, has_error: bool) -> bool {
     !loading && !has_error && matches!(location, Location::Path(p) if !rf_win::ftp::is_remote(p) && !crate::archive_view::is_browsable_path(p))
 }
@@ -2256,7 +2367,9 @@ impl FolderView {
             entries_gen: 0,
             view_task: None,
             view_job: 0,
-            grouped_at: 0,
+            viewed: 0,
+            stream_held: None,
+            stream_cost: Duration::ZERO,
             cloud_cache: Default::default(),
             parents: Vec::new(),
             tag_paths: Vec::new(),
@@ -2360,6 +2473,10 @@ impl FolderView {
             first_click: None,
             load_serial: 0,
             soft_pending: None,
+            soft_again: false,
+            soft_wait: None,
+            refresh_error: None,
+            deletes_planned: Vec::new(),
             space_hold: None,
             soft_started: Instant::now(),
             _watch: None,
@@ -2369,7 +2486,7 @@ impl FolderView {
             net_place: Default::default(),
             _rename_sub: None,
             drag_origin: None,
-            native_menu: false,
+            native_menu: None,
             prepared_menu: None,
             prefetch_serial: 0,
             pointer_away: false,
@@ -2595,8 +2712,7 @@ impl FolderView {
         }
         self.arm_nav_anim(anim_kind);
         self.history.navigate(to);
-        self.filter.query.clear();
-        self.load(cx);
+        self.load_unfiltered(cx);
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
@@ -2622,8 +2738,16 @@ impl FolderView {
             self.select_where_i_came_from(&from, cx);
             let to = self.location().clone();
             self.return_to_place(&to);
-            self.load(cx);
+            self.load_unfiltered(cx);
         }
+    }
+
+    /// Lists the place just come to, by a visit or through the history. What was typed to filter the place before is not about this
+    /// one: kept, it hid this folder's files. The search box shows that text, so the workspace is told.
+    fn load_unfiltered(&mut self, cx: &mut Context<Self>) {
+        self.filter.query.clear();
+        cx.emit(FolderEvent::PlaceChanged);
+        self.load(cx);
     }
 
     /// Keeps where the list stands in the folder it shows now, for a Back or an Up that returns to it (`scroll_memory`).
@@ -2697,7 +2821,7 @@ impl FolderView {
         self.remember_scroll();
         if self.history.forward().is_some() {
             self.arm_nav_anim(Some(crate::nav_anim::NavTransition::RightToLeft));
-            self.load(cx);
+            self.load_unfiltered(cx);
         }
     }
 
@@ -2713,7 +2837,7 @@ impl FolderView {
                 let to = self.location().clone();
                 self.return_to_place(&to);
             }
-            self.load(cx);
+            self.load_unfiltered(cx);
         }
     }
 
@@ -2875,7 +2999,7 @@ impl FolderView {
                     })
                     .flex_1()
                     .min_w_0()
-                    .h(px(24.))
+                    .h(px(theme::text_row(24.)))
                     .ml(px(-RENAME_INSET))
                     .mr(px(-(RENAME_INSET + 2.)))
                     .px(px(RENAME_INSET - 1.))
@@ -2924,7 +3048,7 @@ impl FolderView {
                     .aria_selected(selected)
                     .when(self.cursor == Some(vi), |d| d.aria_active_descendant())
                     .w_full()
-                    .h(px(28.))
+                    .h(column_row_h())
                     .px_2()
                     .gap_2()
                     .items_center()
@@ -3132,19 +3256,26 @@ impl FolderView {
     /// A drive that could not be read because BitLocker keeps it locked: Windows' own unlock window opens, as from Explorer, and
     /// the folder is read again once the drive is open (Discussion 711).
     fn offer_bitlocker_unlock(&mut self, cx: &mut Context<Self>) {
-        let Some(letter) = self.location().path().and_then(|p| p.to_str()).and_then(|p| p.chars().next()).filter(|c| c.is_ascii_alphabetic())
-        else {
-            return;
-        };
+        let drive = |v: &Self| v.location().path().and_then(|p| p.to_str()).and_then(|p| p.chars().next()).filter(|c| c.is_ascii_alphabetic());
+        let Some(letter) = drive(self) else { return };
+        let serial = self.load_serial;
         cx.spawn(async move |this, cx| {
             let locked = cx.background_spawn(async move { rf_win::volume::bitlocker_locked(letter) }).await;
             if !locked {
                 return;
             }
-            let _ = this.update(cx, |v, cx| {
+            let asked = this.update(cx, |v, cx| {
+                // (the tab went on to another place, or listed this one again, while the drive was asked: that listing says its own)
+                if v.load_serial != serial {
+                    return false;
+                }
                 v.error = Some(t!("Bu sürücü BitLocker ile kilitli. Kilidini açmak için Windows'un parola penceresi açıldı.").to_string());
                 cx.notify();
+                true
             });
+            if !asked.unwrap_or(false) {
+                return;
+            }
             let open = cx
                 .background_spawn(async move {
                     let _ = rf_win::volume::bitlocker_unlock_prompt(letter);
@@ -3152,7 +3283,12 @@ impl FolderView {
                 })
                 .await;
             if open {
-                let _ = this.update(cx, |v, cx| v.refresh(cx));
+                // (the window can stay open for long: only a tab that still shows this drive's error is read again)
+                let _ = this.update(cx, |v, cx| {
+                    if v.error.is_some() && drive(v) == Some(letter) {
+                        v.refresh(cx);
+                    }
+                });
             }
         })
         .detach();
@@ -3192,7 +3328,7 @@ impl FolderView {
         // (issue 3908: F5 in a plain folder lists it again through the soft swap the watcher uses, so the
         // selection, the cursor and the scroll place stay where they were. The hard load clears all three
         // and sends the list back to the top, and the keyboard focus went with them)
-        if refresh_keeps_place(self.location(), self.loading, self.error.is_some()) {
+        if refresh_keeps_place(self.location(), self.loading, self.error.is_some() || self.refresh_error.is_some()) {
             // sizes are measured afresh, as the hard load does: the remembered ones go and the folders
             // whose size was asked for are asked again below
             self.folder_sizes.clear();
@@ -3470,8 +3606,39 @@ impl FolderView {
         .detach();
     }
 
-    /// Re-lists the current folder in the background and swaps the result in, keeping
-    /// selection and scroll position (used by the folder watcher and after file operations).
+    /// [`Self::soft_reload`] for a change notice. A refresh under way is let finish and the folder is read once more after it,
+    /// however many notices came: begun again for each one, a folder slower to list than the notices come never showed anything
+    /// new while files were being copied into it. So is the folder's first listing: a change that came during it was dropped, and an
+    /// item made after that listing had passed its place stayed missing until F5.
+    fn soft_reload_for_change(&mut self, cx: &mut Context<Self>) {
+        if self.loading || self.soft_pending.is_some() || self.soft_wait.is_some() {
+            self.soft_again = true;
+        } else {
+            self.soft_reload(cx);
+        }
+    }
+
+    /// A listing is over, the first one or a refresh, whatever came of it: the changes noticed meanwhile are read once, after a pause
+    /// of twice the time the listing took. Read at once, a folder that changes faster than it is listed was listed without end, as
+    /// every listing had changes noticed during it. In the pause the changes with a name are patched in as they come.
+    fn soft_reload_over(&mut self, cx: &mut Context<Self>) {
+        if !self.soft_again {
+            return;
+        }
+        let pause = self.load_started.elapsed() * 2;
+        self.soft_wait = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(pause).await;
+            let _ = this.update(cx, |v, cx| {
+                v.soft_wait = None;
+                if std::mem::take(&mut v.soft_again) {
+                    v.soft_reload(cx);
+                }
+            });
+        }));
+    }
+
+    /// Re-lists the current folder in the background and swaps the result in, keeping selection and scroll position. One already
+    /// under way is begun again: after a file operation the listing has to be one that started later than it.
     pub fn soft_reload(&mut self, cx: &mut Context<Self>) {
         if self.loading || self.location().path().is_none() || self.is_search() {
             return;
@@ -3689,7 +3856,7 @@ impl FolderView {
             while let Some(patch) = rx.next().await {
                 let r = this.update(cx, |v, cx| match patch {
                     Some(p) if !v.loading && v.soft_pending.is_none() && !v.is_search() => v.apply_patch(p, cx),
-                    _ => v.soft_reload(cx),
+                    _ => v.soft_reload_for_change(cx),
                 });
                 if r.is_err() {
                     break;
@@ -3722,6 +3889,9 @@ impl FolderView {
         self.cancel = Arc::new(AtomicBool::new(false));
         self.generation += 1;
         self._load_task = None;
+        // (this listing begins after every change noticed so far)
+        self.soft_again = false;
+        self.soft_wait = None;
         // a soft reload (watcher) keeps sizes and running walks; a real load starts over
         if !soft {
             self.hover_detail_target = None;
@@ -3743,7 +3913,8 @@ impl FolderView {
             self.soft_pending = None;
             self.entries.clear();
             self.entries_gen += 1;
-            self.grouped_at = 0;
+            self.viewed = 0;
+            self.stream_held = None;
             self.photo_aspects.clear();
             self.parents.clear();
             self.shell_items.clear();
@@ -3762,6 +3933,7 @@ impl FolderView {
             self.anchor = None;
             self.focus_walk = false;
             self.error = None;
+            self.refresh_error = None;
             self.load_ms = None;
             self.back_row = None;
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -3795,7 +3967,7 @@ impl FolderView {
                 .name("rf-library".into())
                 .spawn(move || {
                     let Some(lib) = rf_win::libraries::load(&file) else {
-                        let _ = tx.unbounded_send(Msg::Done(Err("Kütüphane açılamadı".into())));
+                        let _ = tx.unbounded_send(Msg::Done(Err(LoadError::Text("Kütüphane açılamadı".into()))));
                         return;
                     };
                     if let Some(dir) = lib.default_save.clone().or_else(|| lib.folders.first().cloned()) {
@@ -3811,7 +3983,7 @@ impl FolderView {
                         });
                         match r {
                             Ok(n) => total += n,
-                            Err(e) => last_err = Some(e.to_string()),
+                            Err(e) => last_err = Some(LoadError::from(e)),
                         }
                     }
                     let res = if total == 0 { last_err.map_or(Ok(0), Err) } else { Ok(total) };
@@ -3879,7 +4051,7 @@ impl FolderView {
                     if let Some(f) = kept_file.filter(|_| r.is_ok() && !cancel.load(Ordering::Relaxed)) {
                         let _ = std::fs::write(f, sf::to_lines(&found));
                     }
-                    let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| format!("{e:#}"))));
+                    let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| format!("{e:#}").into())));
                 })
                 .ok();
             self._load_task = Some(cx.spawn(async move |this, cx| {
@@ -3956,9 +4128,9 @@ impl FolderView {
                 }
             },
         };
+        self.load_started = Instant::now();
         if !soft {
             self.loading = true;
-            self.load_started = Instant::now();
         }
         let generation = self.generation;
         let cancel = self.cancel.clone();
@@ -3973,7 +4145,7 @@ impl FolderView {
                         let _ = tx.unbounded_send(Msg::Batch(es));
                         n
                     });
-                    let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| e.to_string())));
+                    let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| e.to_string().into())));
                 })
                 .ok();
         } else if rf_win::sftp::is_sftp(&path) {
@@ -3987,7 +4159,7 @@ impl FolderView {
                         let _ = tx.unbounded_send(Msg::Batch(es));
                         n
                     });
-                    let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| e.to_string())));
+                    let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| e.to_string().into())));
                 })
                 .ok();
         } else if let Some(server) = rf_win::network::server_root(&path) {
@@ -4003,7 +4175,7 @@ impl FolderView {
                         let _ = tx.unbounded_send(Msg::Batch(es));
                         n
                     });
-                    let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| e.to_string())));
+                    let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| e.to_string().into())));
                 })
                 .ok();
         } else if let Location::Search { root, query } = self.location().clone() {
@@ -4180,7 +4352,7 @@ impl FolderView {
                         }
                         let _ = tx2.unbounded_send(Msg::Hits(es, ps));
                     });
-                    let _ = tx.unbounded_send(Msg::Done(r.map(|s| s.hits as usize).map_err(|e| e.to_string())));
+                    let _ = tx.unbounded_send(Msg::Done(r.map(|s| s.hits as usize).map_err(|e| e.to_string().into())));
                 })
                 .ok();
         } else {
@@ -4197,13 +4369,13 @@ impl FolderView {
                     // a protected archive asks for its password first (zip lists without one,
                     // but every open/copy would fail later)
                     Some((archive, inner)) => match crate::archive_view::password_gate(&archive) {
-                        Some(wrong) => Err(format!("{}{}{}", crate::archive_view::PASSWORD_MARK, wrong as u8, archive.display())),
+                        Some(wrong) => Err(LoadError::Text(format!("{}{}{}", crate::archive_view::PASSWORD_MARK, wrong as u8, archive.display()))),
                         // an archive inside the archive is read from its copy (issue 2973) and
                         // asks for its own password when it has one
                         None => {
                             let (archive, inner) = crate::archive_view::resolved(archive, inner);
                             match crate::archive_view::password_gate(&archive) {
-                                Some(wrong) => Err(format!("{}{}{}", crate::archive_view::PASSWORD_MARK, wrong as u8, archive.display())),
+                                Some(wrong) => Err(LoadError::Text(format!("{}{}{}", crate::archive_view::PASSWORD_MARK, wrong as u8, archive.display()))),
                                 None => crate::archive_view::list_inside(&archive, &inner)
                                     .map(|es| {
                                         let n = es.len();
@@ -4214,7 +4386,7 @@ impl FolderView {
                                     .map_err(|e| match crate::archive_view::password_problem(&e) {
                                         Some(wrong) => format!("{}{}{}", crate::archive_view::PASSWORD_MARK, wrong as u8, archive.display()),
                                         None => format!("{e:#}"),
-                                    }),
+                                    }.into()),
                             }
                         }
                     },
@@ -4222,26 +4394,27 @@ impl FolderView {
                         Some((rx, ahead_cancel)) => crate::launch_prefetch::relay(rx, ahead_cancel, &|| cancel.load(Ordering::Relaxed), &mut |b| {
                             all.extend(b.iter().cloned());
                             let _ = tx2.unbounded_send(Msg::Batch(b));
-                        }),
+                        })
+                        .map_err(LoadError::from),
                         None => rf_win::list_dir(&path, 512, &|| cancel.load(Ordering::Relaxed), &mut |b| {
                             all.extend(b.iter().cloned());
                             let _ = tx2.unbounded_send(Msg::Batch(b));
                         })
-                        .map_err(|e| e.to_string()),
+                        .map_err(LoadError::from),
                     },
                 };
                 // A network folder refused for want of a sign in (issue 2294 and issue 2587 for an admin share): Windows shows its
                 // own sign in window once as Explorer does and the folder is read again.
                 let r = match r {
                     Err(e)
-                        if !soft && !cancel.load(Ordering::Relaxed) && rf_win::network::sign_in_wanted(&path, &e) && rf_win::localized::is_network(&path) =>
+                        if !soft && !cancel.load(Ordering::Relaxed) && rf_win::network::sign_in_wanted(&path, &e.text()) && rf_win::localized::is_network(&path) =>
                     {
                         match rf_win::network::sign_in_place(&path) {
                             Some(place) if rf_win::network::sign_in(&place) => rf_win::list_dir(&path, 512, &|| cancel.load(Ordering::Relaxed), &mut |b| {
                                 all.extend(b.iter().cloned());
                                 let _ = tx2.unbounded_send(Msg::Batch(b));
                             })
-                            .map_err(|e| e.to_string()),
+                            .map_err(LoadError::from),
                             _ => Err(e),
                         }
                     }
@@ -4252,7 +4425,7 @@ impl FolderView {
                 if r.is_ok() && !cancel.load(Ordering::Relaxed) && !spec.1.key.needs_ranks() {
                     let _ = tx.unbounded_send(Msg::View(compute_view(&all, &spec.0, spec.1, spec.3, spec.2, None)));
                 }
-                let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| e.to_string())));
+                let _ = tx.unbounded_send(Msg::Done(r));
             })
             .ok();
         }
@@ -4265,9 +4438,15 @@ impl FolderView {
                 }
                 let alive = this.update(cx, |v, cx| v.apply(generation, msgs, cx)).is_ok();
                 if !alive {
-                    break;
+                    return;
                 }
             }
+            // (a listing thread that stopped without its last word: a refresh left pending would hold back every later change)
+            let _ = this.update(cx, |v, cx| {
+                if v.generation == generation && v.soft_pending.take().is_some() {
+                    v.soft_reload_over(cx);
+                }
+            });
         }));
         cx.notify();
     }
@@ -4338,6 +4517,7 @@ impl FolderView {
                         log::info!("live: listed {} entries in {} ms", self.entries.len(), self.load_started.elapsed().as_millis());
                     }
                     if let Err(e) = r {
+                        let e = e.text();
                         if let Some(rest) = e.strip_prefix(crate::archive_view::PASSWORD_MARK) {
                             // "<0|1><archive path>": ask the workspace to prompt for it
                             let wrong = rest.starts_with('1');
@@ -4359,21 +4539,13 @@ impl FolderView {
                 }
             }
         }
-        // Small folders: keep fully sorted while streaming. Huge folders: append now, sort once at the end.
-        if done && self.try_install_view(view) {
-            // sorted on the listing thread
-        } else if done || self.entries.len() <= 20_000 {
-            self.rebuild_visible();
-        } else if self.group != GroupBy::None {
-            // A rebuild sorts and groups everything, so one per batch would freeze the window: rebuild when the count has
-            // doubled. The listing thread's sorted view replaces it at the end.
-            if self.entries.len() >= self.grouped_at * 2 {
-                self.grouped_at = self.entries.len();
+        // At the end the listing thread's sorted view is taken when it still fits.
+        if done {
+            if !self.try_install_view(view) {
                 self.rebuild_visible();
             }
         } else {
-            let start = self.visible.len() as u32;
-            self.visible.extend(start..self.entries.len() as u32);
+            self.show_streamed(cx);
         }
         if done {
             self.resort_for_sizes(cx);
@@ -4387,6 +4559,44 @@ impl FolderView {
             self.commit_nav_anim();
         }
         cx.notify();
+        if done {
+            // (a listing that failed says why on the pane, and F5 is the way on: it is not tried again behind that message)
+            if self.error.is_some() {
+                self.soft_again = false;
+            }
+            self.soft_reload_over(cx);
+        }
+    }
+
+    /// Shows the entries a listing under way has brought, now or a little later (see `stream_step`).
+    fn show_streamed(&mut self, cx: &mut Context<Self>) {
+        let since = self.stream_held.as_ref().map_or_else(Instant::now, |(since, _)| *since);
+        match stream_step(self.entries.len(), self.viewed, self.group != GroupBy::None, since.elapsed(), self.stream_cost) {
+            StreamStep::Rebuild => {
+                let started = Instant::now();
+                self.rebuild_visible();
+                self.stream_cost = started.elapsed();
+            }
+            // (nothing new: a step of the search or the like)
+            StreamStep::Hold(_) if self.viewed == self.entries.len() => {}
+            StreamStep::Hold(left) => {
+                // (a timer, not only the next group: a search may find nothing more for minutes)
+                let timer = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(left).await;
+                    let _ = this.update(cx, |v, cx| {
+                        v.show_streamed(cx);
+                        cx.notify();
+                    });
+                });
+                self.stream_held = Some((since, timer));
+            }
+            StreamStep::Append => {
+                // (from the count the view covers, not from the rows shown: hidden items are entries without a row)
+                self.visible.extend(self.viewed as u32..self.entries.len() as u32);
+                self.viewed = self.entries.len();
+                self.stream_held = None;
+            }
+        }
     }
 
     fn apply_reselect(&mut self, cx: &mut Context<Self>) {
@@ -4428,7 +4638,8 @@ impl FolderView {
         // An item just renamed is selected again once it is listed under its new name, but not when the user has gone on: Tab opened
         // the next item's rename box, or a click selected another item (issue 1123: the listing of the rename came a moment later and
         // took the selection back, which closed the next box and moved the cursor back to the renamed item).
-        if std::mem::take(&mut self.reselect_renamed)
+        let renamed_item = std::mem::take(&mut self.reselect_renamed);
+        if renamed_item
             && let Some(name) = self.reselect.as_deref()
             && (self.renaming.is_some() || (!self.selected.is_empty() && !self.selected.iter().any(|&i| self.entries.get(i as usize).is_some_and(|e| &*e.name == name))))
         {
@@ -4471,9 +4682,10 @@ impl FolderView {
                         let _ = h.update(cx, |_, window, cx| me.update(cx, |v, cx| v.show_context_menu(false, window, cx)));
                     });
                 }
-            } else if self.rename_after_load {
-                // not there yet (watcher lag) — keep waiting for the next refresh
+            } else if self.rename_after_load || self.soft_again {
+                // not there yet (watcher lag, or this listing began before the item was made) — keep waiting for the next refresh
                 self.reselect = Some(name);
+                self.reselect_renamed = renamed_item;
             } else {
                 // (the folder one came out of is gone: nothing to bring to the middle, now or at a later selection)
                 self.center_reselect = false;
@@ -4543,22 +4755,36 @@ impl FolderView {
                     }
                 }
                 Msg::Hits(..) | Msg::Shell(..) | Msg::ShellKept(..) | Msg::ShellName(_) | Msg::ShellTrail(_) | Msg::Stage(_) | Msg::LibrarySave(..) => {}
-                Msg::Done(Err(e)) if e.contains("bulunamadı") => {
-                    // The folder we are showing was deleted/renamed away: step up.
-                    self.soft_pending = None;
-                    if let Some(parent) = self.location().parent() {
-                        self.navigate(parent, cx);
+                Msg::Done(r) => match soft_end(r) {
+                    SoftEnd::SwapIn => done = true,
+                    SoftEnd::StepUp => {
+                        // The folder we are showing was deleted/renamed away: step up.
+                        self.soft_pending = None;
+                        if let Some(parent) = self.location().parent() {
+                            self.navigate(parent, cx);
+                        }
+                        return;
                     }
-                    return;
-                }
-                Msg::Done(_) => done = true,
+                    SoftEnd::Keep(why) => {
+                        self.soft_pending = None;
+                        if let Some(why) = why {
+                            log::warn!("the folder could not be read again: {why}");
+                            self.refresh_error = Some(why);
+                            cx.notify();
+                        }
+                        self.soft_reload_over(cx);
+                        return;
+                    }
+                },
             }
         }
         if !done {
             return;
         }
         let Some(new_entries) = self.soft_pending.take() else { return };
+        self.refresh_error = None;
         self.swap_in(new_entries, view, None, None, cx);
+        self.soft_reload_over(cx);
     }
 
     /// Changed entries read from the disk (the folder watcher): `found` is each changed name
@@ -4894,6 +5120,8 @@ impl FolderView {
         // (installed only when it matches the current entries: see try_install_view)
         let cursor_at = self.cursor.map(|c| (c, self.visible.get(c).copied()));
         let anchor_at = self.anchor.map(|a| (a, self.visible.get(a).copied()));
+        self.viewed = view.len;
+        self.stream_held = None;
         self.sorted_cache = Some((view.spec.1, self.entries_gen, view.sorted));
         // (a sort still being made off the thread is older than this view now)
         self.view_job += 1;
@@ -5384,7 +5612,7 @@ impl FolderView {
     /// Slices per row of tiles in the grouped Grid, and a slice's height (a group header's).
     fn grid_slices(&self) -> (usize, Pixels) {
         let rh = f32::from(self.grid_row_h());
-        let m = (rh / 30.).round().max(2.) as usize;
+        let m = (rh / theme::text_row(30.)).round().max(2.) as usize;
         (m, px(rh / m as f32))
     }
 
@@ -5817,7 +6045,7 @@ impl FolderView {
             )),
             GridStyle::Cards => px(CARD_ROW_H),
             // (Settings › Compact spacing: lower lines, as Details' rows are; it did not touch the List, a Discord report)
-            GridStyle::List => px(if crate::settings::compact_items() { LIST_ROW_COMPACT } else { LIST_ROW }),
+            GridStyle::List => px(theme::text_row(if crate::settings::compact_items() { LIST_ROW_COMPACT } else { LIST_ROW })),
         }
     }
     fn grid_thumb_px(&self) -> u32 {
@@ -5843,7 +6071,7 @@ impl FolderView {
         } else {
             &ROW_SIZES
         };
-        px(sizes[(self.row_size as usize).min(sizes.len() - 1)])
+        px(theme::text_row(sizes[(self.row_size as usize).min(sizes.len() - 1)]))
     }
 
     /// How many stops the layout panel's size slider shows for the layout on screen: one per size it has
@@ -6529,7 +6757,7 @@ impl FolderView {
             let play = div()
                 .size(mark)
                 .rounded_full()
-                .bg(gpui_kit::black().opacity(0.55))
+                .bg(crate::theme::ON_MEDIA)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -6645,7 +6873,7 @@ impl FolderView {
                     cx.listener(move |_, ev: &KeyDownEvent, _, cx| crate::rtl::handle_key_down(&input, ev, cx))
                 })
                 .w_full()
-                .h(px(24.))
+                .h(px(theme::text_row(24.)))
                 // the label's line is shorter than the box: center the box on it
                 .mt(px(-4.))
                 .rounded(px(4.))
@@ -6745,7 +6973,7 @@ impl FolderView {
                 // (grown only to the left, it was 5 px too narrow and the box scrolled a name that still fitted: issue 1778)
                 div()
                     .flex_1()
-                    .h(px(24.))
+                    .h(px(theme::text_row(24.)))
                     .ml(px(-RENAME_INSET))
                     .mr(px(-(RENAME_INSET + 2.)))
                     .px(px(RENAME_INSET - 1.))
@@ -6866,7 +7094,7 @@ impl FolderView {
                         .bottom(px(6.))
                         .size(px(22.))
                         .rounded_full()
-                        .bg(gpui_kit::black().opacity(0.55))
+                        .bg(crate::theme::ON_MEDIA)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -6883,7 +7111,7 @@ impl FolderView {
                         .left_0()
                         .right_0()
                         .bottom_0()
-                        .h(px(24.))
+                        .h(px(theme::text_row(24.)))
                         .rounded(px(4.))
                         .bg(p.card_bg)
                         .border_1()
@@ -7159,7 +7387,7 @@ impl FolderView {
         let Some(&ei) = self.visible.get(vi) else { return };
         let path = self.path_of(ei);
         let s = cx.global::<crate::settings::Settings>();
-        if s.item_hover_details && !crate::fluent_menu::is_open(cx) && !self.native_menu && !self.pointer_away && self.renaming.is_none() {
+        if s.item_hover_details && !crate::fluent_menu::is_open(cx) && self.native_menu.is_none() && !self.pointer_away && self.renaming.is_none() {
             let entry = self.entries[ei as usize].clone();
             let folder_size = path.as_ref().filter(|_| entry.is_dir()).and_then(|p| self.hover_size_text(p, cx));
             let media: HoverMedia = path
@@ -7352,7 +7580,7 @@ impl FolderView {
             }
             return;
         }
-        if crate::fluent_menu::is_open(cx) || self.native_menu {
+        if crate::fluent_menu::is_open(cx) || self.native_menu.is_some() {
             return;
         }
         self.slow_click_serial += 1;
@@ -7386,7 +7614,7 @@ impl FolderView {
                     || v.marquee.is_some()
                     || v.renaming.is_some()
                     || v.multi.is_some()
-                    || v.native_menu
+                    || v.native_menu.is_some()
                     || crate::fluent_menu::is_open(cx)
                     || mouse_down;
                 match hover_select_action(v.selected.contains(&ei), busy, ctrl, shift) {
@@ -7667,9 +7895,9 @@ impl FolderView {
                     }
                 }
                 ViewMode::Columns => {
-                    // the current column's rows (28 px under 4 px of padding), while the band touches that column (issue 263: it
+                    // the current column's rows (under 4 px of padding), while the band touches that column (issue 263: it
                     // was drawn over the first column and selected nothing)
-                    let (pad, h) = (4.0, 28.0);
+                    let (pad, h) = (4.0, f32::from(column_row_h()));
                     if y1 >= pad && x1 >= 0.0 && x0 <= f32::from(COL_W) {
                         let first = ((y0 - pad).max(0.0) / h) as usize;
                         let last = (((y1 - pad) / h) as usize).min(n - 1);
@@ -7786,7 +8014,7 @@ impl FolderView {
             self.parent_row_h = px(0.);
             return None;
         }
-        let h = if self.view_mode == ViewMode::Details { self.row_h() } else { px(28.) };
+        let h = if self.view_mode == ViewMode::Details { self.row_h() } else { column_row_h() };
         self.parent_row_h = h;
         let focused = self.parent_row_focused(cx);
         Some(
@@ -9531,7 +9759,7 @@ impl FolderView {
             d
         };
         h_flex()
-            .h(px(if cx.global::<crate::settings::Settings>().windows_file_explorer_theme { 32. } else { 30. }))
+            .h(px(theme::text_row(if cx.global::<crate::settings::Settings>().windows_file_explorer_theme { 32. } else { 30. })))
             .pl(px(10.))
             .pr(px(10. + self.gutter()))
             .overflow_hidden()
@@ -9891,7 +10119,7 @@ impl FolderView {
         let row_h = self.row_h();
         // The age badge is a small box of one width for every age (as One Commander has it), a few pixels shorter than the row,
         // wide enough for "10 min" with the edge it has on glass.
-        let age_badge_h = (f32::from(row_h) - 4.).min(22.);
+        let age_badge_h = (f32::from(row_h) - 4.).min(theme::text_row(22.));
         let age_badge_text = px(f32::from(list_text).min(age_badge_h - 4.));
         let age_badge_w = px((f32::from(age_badge_text) * 4.2).max(56.));
         let (col_tags, col_git, col_sync) = (vis.tags, vis.git, vis.sync);
@@ -10065,7 +10293,7 @@ impl FolderView {
                 use rf_core::sortkeys::{SYNC_ALWAYS_HERE, SYNC_AVAILABLE, SYNC_ONLINE_ONLY, sync_rank};
                 let state = match sync_rank(e) {
                     SYNC_ONLINE_ONLY => Some((L::Cloud, p.accent, t!("Yalnızca çevrimiçi"))),
-                    SYNC_ALWAYS_HERE => Some((L::CircleCheck, gpui_kit::rgb(0x2EA043).into(), t!("Her zaman bu cihazda"))),
+                    SYNC_ALWAYS_HERE => Some((L::CircleCheck, p.success, t!("Her zaman bu cihazda"))),
                     SYNC_AVAILABLE => Some((L::CircleCheck, p.text_tertiary, t!("Bu cihazda kullanılabilir"))),
                     _ => None,
                 };
@@ -10084,7 +10312,7 @@ impl FolderView {
                 use rf_core::sortkeys::{SYNC_ALWAYS_HERE, SYNC_ONLINE_ONLY, sync_rank};
                 let (icon, color, tip) = match sync_rank(e) {
                     SYNC_ONLINE_ONLY => (Some(L::Cloud), p.accent, t!("Yalnızca çevrimiçi")),
-                    SYNC_ALWAYS_HERE => (Some(L::CircleCheck), gpui_kit::rgb(0x2EA043).into(), t!("Her zaman bu cihazda")),
+                    SYNC_ALWAYS_HERE => (Some(L::CircleCheck), p.success, t!("Her zaman bu cihazda")),
                     _ => (None, p.text, ""),
                 };
                 icon.map(|ic| {
@@ -10911,6 +11139,21 @@ impl FolderView {
                     })
                     .children(sideways),
             )
+            // (an error shown in the list's place says it all: there is no earlier list on the screen then)
+            .children(self.refresh_error.as_ref().filter(|_| self.error.is_none()).map(|why| {
+                h_flex()
+                    .flex_none()
+                    .px_4()
+                    .py_1()
+                    .gap_2()
+                    .items_center()
+                    .border_t_1()
+                    .border_color(p.divider)
+                    .text_xs()
+                    .text_color(p.text_secondary)
+                    .child(Icon::new(L::TriangleAlert).size(px(12.)).text_color(p.danger))
+                    .child(format!("{}: {}", t!("Yenilenemedi, eski liste gösteriliyor"), crate::i18n::td(why)))
+            }))
             .into_any_element()
     }
 
@@ -11275,7 +11518,7 @@ impl FolderView {
                 drive_cards[slot].push(
                     h_flex()
                         .id(("drive", i))
-                        .h(px(36.))
+                        .h(px(theme::text_row(36.)))
                         .px_2()
                         .gap_3()
                         .items_center()
@@ -11444,7 +11687,7 @@ impl FolderView {
                     nav.push(HomeGroup { cols: 1, items: roots, names, kind: drive_kind(key) });
                     let head = |text: &'static str, w: f32, end: bool| h_flex().w(px(w)).flex_shrink_0().when(end, |d| d.justify_end()).whitespace_nowrap().child(text);
                     let header = h_flex()
-                        .h(px(28.))
+                        .h(px(theme::text_row(28.)))
                         .px_2()
                         .gap_3()
                         .items_center()
@@ -11597,7 +11840,7 @@ impl FolderView {
                 h_flex()
                     .id(("recent", i))
                     .group("rowgrp")
-                    .h(theme::ROW_H)
+                    .h(theme::row_h())
                     .px_2()
                     .gap_3()
                     .items_center()
@@ -11701,55 +11944,34 @@ impl FolderView {
                                 this.show_context_menu(false, window, cx);
                                 return;
                             }
+                            // Windows' menu, and in it "Open file location": the folder a recent file is in, which that menu doesn't offer
+                            // (Discord, 2026-12-14); and "Remove from recent items" (issue 2360): it takes the item off Home's list
+                            // only, the file and Windows' own recent items are left alone.
+                            use crate::fluent_menu::{Item, Menu, MenuIcon};
+                            let Some(turn) = crate::ctx_menu::classic::Turn::take() else { return };
                             let path = target.clone();
-                            #[cfg(windows)]
-                            let shift = unsafe {
-                                windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT.0 as i32) < 0
-                            };
-                            #[cfg(not(windows))]
-                            let shift = false;
-                            // Below Windows' own rows, "Remove from recent items" (issue 2360): it takes the item off Home's
-                            // list only; the file and Windows' own recent items are left alone.
-                            // and "Open file location": the folder a recent file is in, which Windows' menu doesn't offer (Discord, 2026-12-14)
-                            let extra = vec![
-                                rf_win::ctxmenu::ExtraItem { id: 2, label: t!("Dosya konumunu aç").to_string(), enabled: true },
-                                rf_win::ctxmenu::ExtraItem { id: 1, label: t!("Son kullanılanlardan kaldır").to_string(), enabled: true },
+                            let (me, shown, gone) = (cx.entity().downgrade(), path.clone(), path.clone());
+                            let rows = vec![
+                                Item::action(t!("Dosya konumunu aç"), MenuIcon::Lucide(L::FolderOpen), move |_, cx| {
+                                    let _ = me.update(cx, |v, cx| v.show_location(&shown, cx));
+                                }),
+                                Item::action(t!("Son kullanılanlardan kaldır"), MenuIcon::Lucide(L::ListX), move |_, cx| crate::ctx_menu::forget_recent(std::slice::from_ref(&gone), cx)),
                             ];
-                            let remove_path = path.clone();
-                            let (tx, rx) = futures::channel::oneshot::channel::<rf_win::ctxmenu::MenuOutcome>();
-                            rf_win::sta::run(move |owner| {
-                                #[cfg(windows)]
-                                let pos = {
-                                    let mut pt = windows::Win32::Foundation::POINT::default();
-                                    unsafe {
-                                        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
-                                    }
-                                    (pt.x, pt.y)
-                                };
-                                #[cfg(not(windows))]
-                                let pos = (0, 0);
-                                let outcome = rf_win::ctxmenu::show_for_one(owner, &path, pos, shift, &extra).unwrap_or_else(|e| {
-                                    log::warn!("recent item menu: {e:#}");
-                                    rf_win::ctxmenu::MenuOutcome::Dismissed
-                                });
-                                let _ = tx.send(outcome);
-                            });
-                            cx.spawn(async move |this, cx| {
-                                let outcome = rx.await.unwrap_or(rf_win::ctxmenu::MenuOutcome::Dismissed);
-                                if outcome == rf_win::ctxmenu::MenuOutcome::Custom(2) {
-                                    let _ = this.update(cx, |v, cx| v.show_location(&remove_path, cx));
-                                } else if outcome == rf_win::ctxmenu::MenuOutcome::Custom(1) {
-                                    let at = crate::places::now_ms_pub();
-                                    cx.update(|cx| crate::settings::update(cx, |s| {
-                                        if let Some(e) = s.recent_removed.iter_mut().find(|(q, _)| *q == remove_path) {
-                                            e.1 = at;
-                                        } else {
-                                            s.recent_removed.push((remove_path.clone(), at));
-                                        }
-                                    }));
-                                }
-                            })
-                            .detach();
+                            let at = window.mouse_position();
+                            let menu = |items| Menu { quick: Vec::new(), items };
+                            let ask = crate::ctx_menu::classic::Ask {
+                                dir: path.parent().unwrap_or(&path).to_path_buf(),
+                                target: rf_win::ctxmenu::ShellTarget::One(path),
+                                menu: menu(rows.clone()),
+                                commands: Vec::new(),
+                                open_in: None,
+                                at,
+                                extended: crate::ctx_menu::shift_down(),
+                            };
+                            let ours = move |w: &mut Window, cx: &mut App| {
+                                crate::fluent_menu::show(menu(rows), at, w, cx);
+                            };
+                            crate::ctx_menu::classic::show(turn, ask, |_| true, ours, |_, _, _| {}, window, cx);
                         })
                     })
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
@@ -12915,7 +13137,7 @@ fn static_column(
                         let row = h_flex()
                             .id(("scol", i))
                             .w_full()
-                            .h(px(28.))
+                            .h(column_row_h())
                             .px_2()
                             .gap_2()
                             .items_center()
@@ -13135,6 +13357,11 @@ const COMPACT_TILE_SAVE: f32 = 12.;
 const LIST_ROW: f32 = 32.;
 const LIST_ROW_COMPACT: f32 = 26.;
 const DEFAULT_ROW_SIZE: u8 = 1;
+
+/// The height of a row in the columns layout, the current column's and the side ones' alike.
+fn column_row_h() -> Pixels {
+    px(theme::text_row(28.))
+}
 
 const SLOW_LOAD: std::time::Duration = std::time::Duration::from_millis(400);
 
@@ -15803,5 +16030,80 @@ mod refresh_keeps_place_tests {
         assert!(!refresh_keeps_place(&folder, false, true));
         assert!(!refresh_keeps_place(&Location::Home, false, false));
         assert!(!refresh_keeps_place(&Location::RecycleBin, false, false));
+    }
+}
+
+#[cfg(test)]
+mod stream_step_tests {
+    use super::{STREAM_HOLD, StreamStep, stream_step};
+    use std::time::Duration;
+
+    /// The rebuilds while `total` entries arrive in the listing's groups of 512, and how many entries they sorted together.
+    fn rebuilds(total: usize, grouped: bool) -> (usize, usize) {
+        let (mut viewed, mut count, mut sorted) = (0, 0, 0);
+        for len in (512..=total).step_by(512) {
+            match stream_step(len, viewed, grouped, Duration::ZERO, Duration::ZERO) {
+                StreamStep::Rebuild => (viewed, count, sorted) = (len, count + 1, sorted + len),
+                StreamStep::Append => viewed = len,
+                StreamStep::Hold(_) => {}
+            }
+        }
+        (count, sorted)
+    }
+
+    #[test]
+    fn a_streaming_folder_is_not_sorted_again_for_every_group() {
+        for grouped in [false, true] {
+            let (count, sorted) = rebuilds(20_000, grouped);
+            assert!(count <= 8 && sorted <= 3 * 20_000, "{count} rebuilds sorted {sorted} entries");
+        }
+        // a small folder still shows every group as it comes, and a huge one without groups is only appended to
+        assert_eq!(rebuilds(1_536, false).0, 3);
+        assert_eq!(stream_step(20_001, 16_384, false, Duration::ZERO, Duration::ZERO), StreamStep::Append);
+        assert_eq!(stream_step(20_001, 16_384, true, Duration::ZERO, Duration::ZERO), StreamStep::Hold(STREAM_HOLD));
+    }
+
+    /// A slow search past the small folder's count: its hits were hidden until the count had doubled, for minutes.
+    #[test]
+    fn what_a_slow_search_found_does_not_wait_for_the_count_to_double() {
+        let step = |waited, cost| stream_step(2_600, 2_500, false, waited, cost);
+        let part = STREAM_HOLD / 4;
+        assert_eq!(step(part, Duration::ZERO), StreamStep::Hold(STREAM_HOLD - part));
+        assert_eq!(step(STREAM_HOLD, Duration::ZERO), StreamStep::Rebuild);
+        // a rebuild that takes long comes less often
+        assert_eq!(step(STREAM_HOLD, STREAM_HOLD), StreamStep::Hold(STREAM_HOLD * 9));
+        assert_eq!(step(STREAM_HOLD * 10, STREAM_HOLD), StreamStep::Rebuild);
+    }
+}
+
+#[cfg(test)]
+mod soft_end_tests {
+    // (no `use super::*`: it brings gpui's own `test` attribute in and `#[test]` then recurses)
+    use super::{LoadError, SoftEnd, soft_end};
+    use rf_win::ListError;
+
+    #[test]
+    fn only_a_folder_that_is_gone_moves_the_tab_up() {
+        assert_eq!(soft_end(Err(ListError::NotFound.into())), SoftEnd::StepUp);
+        // these say "not found" too, and the folder is still there
+        let away = ListError::NetworkPath.to_string();
+        assert_eq!(soft_end(Err(ListError::NetworkPath.into())), SoftEnd::Keep(Some(away)));
+        let text = "Klasör bulunamadı".to_string();
+        assert_eq!(soft_end(Err(LoadError::Text(text.clone()))), SoftEnd::Keep(Some(text)));
+    }
+
+    #[test]
+    fn a_failed_reload_never_replaces_the_list() {
+        assert_eq!(soft_end(Ok(0)), SoftEnd::SwapIn);
+        assert_eq!(soft_end(Err(ListError::ServerSilent.into())), SoftEnd::Keep(Some(ListError::ServerSilent.to_string())));
+        assert_eq!(soft_end(Err(ListError::Os(59).into())), SoftEnd::Keep(Some(ListError::Os(59).to_string())));
+        assert_eq!(soft_end(Err(ListError::Cancelled.into())), SoftEnd::Keep(None));
+    }
+
+    /// A locked archive's error is a mark and a path for the workspace, not words for the screen.
+    #[test]
+    fn a_locked_archive_is_said_in_words() {
+        let SoftEnd::Keep(Some(said)) = soft_end(Err(LoadError::Text(format!("{}0C:\\a.zip", crate::archive_view::PASSWORD_MARK)))) else { panic!("the list stays") };
+        assert!(!said.contains(crate::archive_view::PASSWORD_MARK) && !said.contains("a.zip"), "{said}");
     }
 }

@@ -1303,7 +1303,7 @@ impl Workspace {
             TreeEvent::Leave => {
                 // (Settings → "tab_focus_cycle": the round goes on from the tree to the left pane)
                 if cx.global::<crate::settings::Settings>().tab_focus_cycle {
-                    self.set_active_pane(false, cx);
+                    self.set_active_pane(false, window, cx);
                 }
                 self.focus_active(window, cx);
                 self.active_tab().clone().update(cx, |v, cx| v.keyboard_entered(cx));

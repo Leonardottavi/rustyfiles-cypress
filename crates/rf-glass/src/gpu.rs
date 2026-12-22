@@ -145,6 +145,14 @@ impl Look {
         Look { bezel: self.bezel.min(RIM_SHARE_MAX), ..self }
     }
 
+    /// What a plain grey picture becomes in the middle of the glass, encoded values from 0 to 1: steps 4 and 5 of glass.hlsl. The
+    /// saturation does nothing to a grey, and away from the edge there is neither rim light nor the dark line.
+    pub(super) fn grey(&self, picture: f32) -> [f32; 3] {
+        let c = (picture * (self.lum * self.contrast) + 0.5 * (1.0 - self.contrast)).clamp(0.0, 1.0);
+        let [r, g, b, a] = self.tint;
+        [r, g, b].map(|t| c + (t - c) * a)
+    }
+
     /// This look with the rim band capped at `cap` CSS px (`None`: as it is). The band is `max(4, min(max_bezel, short * bezel))`, so
     /// a small panel that wants a THIN edge (the dock's hover preview: a thick bent band under 4 px of padding read as a heavy
     /// border) gives its cap and nothing else changes: the same thickness ratio, frost, tint and rim light. A cap that is not a

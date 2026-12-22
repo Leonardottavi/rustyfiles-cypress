@@ -62,6 +62,8 @@ pub struct Side {
     pub keys: Option<SharedString>,
     pub magic: bool,
     pub run: Run,
+    /// As [`Item::Action`]'s.
+    pub verb: &'static str,
 }
 
 #[derive(Clone)]
@@ -75,6 +77,9 @@ pub enum Item {
         checked: bool,
         run: Run,
         side: Option<Side>,
+        /// The command of Windows' that the row does in our way ("delete"), for Windows' classic menu; empty for none. Set beside the
+        /// row's name, never told from it: a name is translated, and not always in the same words as the button's.
+        verb: &'static str,
     },
     Sub {
         /// Shown at the row's end, where an action shows its shortcut ("Shift" on "Show more options" in a short menu).
@@ -112,12 +117,12 @@ impl Half {
 
 impl Item {
     pub fn action(label: impl Into<SharedString>, icon: MenuIcon, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Item::Action { label: label.into(), icon, hint: None, mnemonic: None, enabled: true, checked: false, run: Rc::new(run), side: None }
+        Item::Action { label: label.into(), icon, hint: None, mnemonic: None, enabled: true, checked: false, run: Rc::new(run), side: None, verb: "" }
     }
     /// The row gets a small button at its leading edge (see [`Side`]); the level makes room for it in every row.
     pub fn side(mut self, icon: L, tip: impl Into<SharedString>, magic: bool, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         if let Item::Action { side, .. } = &mut self {
-            *side = Some(Side { icon, tip: tip.into(), keys: None, magic, run: Rc::new(run) });
+            *side = Some(Side { icon, tip: tip.into(), keys: None, magic, run: Rc::new(run), verb: "" });
         }
         self
     }
@@ -129,6 +134,23 @@ impl Item {
         }
         self
     }
+
+    /// The command of Windows' the row stands for.
+    pub fn verb(mut self, name: &'static str) -> Self {
+        if let Item::Action { verb, .. } = &mut self {
+            *verb = name;
+        }
+        self
+    }
+
+    /// The command of Windows' the row's side button stands for (set after [`Item::side`]).
+    pub fn side_verb(mut self, name: &'static str) -> Self {
+        if let Item::Action { side: Some(s), .. } = &mut self {
+            s.verb = name;
+        }
+        self
+    }
+
     pub fn sub(label: impl Into<SharedString>, icon: MenuIcon, items: Vec<Item>) -> Self {
         Item::Sub { hint: None, mnemonic: None, label: label.into(), icon, items: Sub::Items(Rc::new(items)), click: None }
     }
@@ -190,15 +212,23 @@ pub struct Quick {
     pub run: Run,
     /// Its access key (lower case): pressed while the menu is open it runs the button, as the letter of Explorer's row does.
     pub key: Option<char>,
+    /// As [`Item::Action`]'s.
+    pub verb: &'static str,
 }
 
 impl Quick {
     pub fn new(icon: L, tip: impl Into<SharedString>, enabled: bool, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { icon, tip: tip.into(), enabled, run: Rc::new(run), key: None }
+        Self { icon, tip: tip.into(), enabled, run: Rc::new(run), key: None, verb: "" }
     }
 
     pub fn key(mut self, key: char) -> Self {
         self.key = Some(key);
+        self
+    }
+
+    /// The command of Windows' the button stands for.
+    pub fn verb(mut self, name: &'static str) -> Self {
+        self.verb = name;
         self
     }
 }
@@ -214,7 +244,7 @@ fn split_tip(tip: &str) -> (String, Option<String>) {
 
 /// The quick buttons as ordinary rows at the top of the menu, a separator under them (`MenuPrefs::quick_as_rows`): the row of icons
 /// is gone and nothing it offered is lost. Each row keeps its button's access key, which the menu's own rows never take.
-fn quick_into_rows(menu: Menu) -> Menu {
+pub(crate) fn quick_into_rows(menu: Menu) -> Menu {
     if menu.quick.is_empty() {
         return menu;
     }
@@ -224,7 +254,7 @@ fn quick_into_rows(menu: Menu) -> Menu {
         .map(|q| {
             let (name, key) = split_tip(&q.tip);
             let run = q.run.clone();
-            let row = Item::action(name, MenuIcon::Lucide(q.icon), move |w, cx| run(w, cx)).enabled(q.enabled).mnemonic(q.key);
+            let row = Item::action(name, MenuIcon::Lucide(q.icon), move |w, cx| run(w, cx)).enabled(q.enabled).mnemonic(q.key).verb(q.verb);
             match key {
                 Some(k) => row.hint(k),
                 None => row,
@@ -427,7 +457,7 @@ fn show_ex(
     if host(cx).is_some() {
         close(window, cx);
     }
-    let material = cx.global::<crate::settings::Settings>().menu_material;
+    let material = theme::menu_material(cx);
     let auto_liquid = auto_liquid.unwrap_or_else(|| crate::glass::liquid(crate::look::window::hwnd_of(window)));
     let (liquid, background) = material.resolve(auto_liquid, explorer_context, crate::settings::materials_available(), crate::settings::glass_available());
     let restore = window.focused(cx);
@@ -970,10 +1000,12 @@ impl Render for LevelView {
         let surface = if self.opaque {
             div().size_full().rounded(theme::RADIUS).bg(p.card_bg).border_1().border_color(p.border).shadow_lg()
         } else {
-            let fill = self.glass.as_ref().map(|g| glass_watch::panel_fill(p.dark, g.fallback())).or_else(|| theme::popup_fill(&p));
+            let fill = self.glass.as_ref().map(|g| g.fill(&p)).or_else(|| theme::popup_fill(&p));
             div().size_full().when_some(fill, |d, f| d.bg(f))
         };
         surface
+            .id("menu-level")
+            .role(Role::Menu)
             .track_focus(&self.focus)
             // (a window of its own, opened without the main window's root: the font chosen in Settings is set here, issue 913)
             .font_family(gpui_kit::component::theme::Theme::global(cx).font_family.clone())
@@ -1488,13 +1520,16 @@ impl MenuView {
             row = row.child(
                 div()
                     .id(("mq", i))
+                    .role(Role::MenuItem)
+                    .aria_label(split_tip(&q.tip).0)
+                    .aria_disabled(!q.enabled)
                     .when(explorer_toolbar, |d| d.flex_1())
                     .when(!explorer_toolbar, |d| d.w(px(sized(36.))))
                     .h(px(sized(if crate::settings::compact_menus() { 28. } else { 32. })))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(4.))
+                    .rounded(theme::RADIUS_XS)
                     .tooltip(move |w, cx| menu_tooltip(tip.clone(), w, cx))
                     .text_color(if q.enabled { p.text } else { p.text_tertiary })
                     .when(q.enabled, |d| {
@@ -1562,6 +1597,8 @@ impl MenuView {
     /// `column`: the level reserves the leading tick column (liquid look, some row ticked).
     fn render_row(&self, level: usize, ix: usize, item: &Item, column: bool, side_col: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let highlighted = self.hl == Some((level, ix)) || self.open.get(level) == Some(&ix);
+        // (the keyboard stays with the menu; a screen reader is told which row it is on)
+        let current = self.hl == Some((level, ix));
         let m = liquid::metrics(self.liquid);
         match item {
             // (no row shrinks: in a level that scrolls, the list squeezed its rows to fit instead, and a submenu then opened beside
@@ -1608,10 +1645,25 @@ impl MenuView {
                 };
                 div()
                     .id(("mr", level * 1000 + ix))
+                    .role(if *checked { Role::MenuItemCheckBox } else { Role::MenuItem })
+                    .aria_label(label.clone())
+                    .aria_disabled(!enabled)
+                    .when(*checked, |d| d.aria_toggled(Toggled::True))
+                    .when_some(hint.clone(), |d, h| d.aria_keyshortcuts(h))
+                    .when(current, |d| d.aria_active_descendant())
                     .h(px(m.row_h))
                     .flex_shrink_0()
                     // (the liquid highlight is the capsule behind the rows, not a fill of the row)
-                    .when(!self.liquid, |d| d.rounded(px(4.)).when(highlighted && enabled, |d| d.bg(p.hover)).when(enabled, |d| d.active(|s| s.bg(p.pressed))))
+                    .when(!self.liquid, |d| d.rounded(theme::RADIUS_XS).when(highlighted && enabled, |d| d.bg(p.hover)).when(enabled, |d| d.active(|s| s.bg(p.pressed))))
+                    // (while the row is held down the capsule has a second coat)
+                    .when(self.liquid && enabled, |d| {
+                        let row: SharedString = format!("mr-{level}-{ix}").into();
+                        let coat = liquid::highlight_fill(p.dark);
+                        d.relative().group(row.clone()).child(
+                            div().id(("mr-held", level * 1000 + ix)).absolute().left_0().right_0().top(px(liquid::highlight_top(0., &m))).h(px(m.hl_h)).rounded_full()
+                                .group_active(row, move |s| s.bg(coat)),
+                        )
+                    })
                     .on_hover(cx.listener(move |m, on: &bool, _, cx| {
                         if *on {
                             m.hover_row(level, ix, false, cx)
@@ -1626,6 +1678,8 @@ impl MenuView {
                     let run = h.run.clone();
                     h_flex()
                         .id(("mr-half", (level * 1000 + ix) * 2 + k))
+                        .role(Role::MenuItem)
+                        .aria_label(h.label.clone())
                         .flex_1()
                         .min_w_0()
                         .h(px(if m.hl_h > 0.0 { m.hl_h } else { m.row_h - 4.0 }))
@@ -1671,9 +1725,13 @@ impl MenuView {
             }
             Item::Sub { label, icon, hint, .. } => div()
                 .id(("mr", level * 1000 + ix))
+                .role(Role::MenuItem)
+                .aria_label(label.clone())
+                .aria_expanded(self.open.get(level) == Some(&ix))
+                .when(current, |d| d.aria_active_descendant())
                 .h(px(m.row_h))
                 .flex_shrink_0()
-                .when(!self.liquid, |d| d.rounded(px(4.)).when(highlighted, |d| d.bg(p.hover)))
+                .when(!self.liquid, |d| d.rounded(theme::RADIUS_XS).when(highlighted, |d| d.bg(p.hover)))
                 .on_hover(cx.listener(move |m, on: &bool, _, cx| {
                     if *on {
                         m.hover_row(level, ix, true, cx)
@@ -1716,23 +1774,23 @@ fn explorer_icon_color(icon: L, dark: bool) -> Option<Hsla> {
 }
 
 fn placeholder(text: &str) -> Item {
-    Item::Action { label: text.to_string().into(), icon: MenuIcon::None, hint: None, mnemonic: None, enabled: false, checked: false, run: Rc::new(|_, _| {}), side: None }
+    Item::Action { label: text.to_string().into(), icon: MenuIcon::None, hint: None, mnemonic: None, enabled: false, checked: false, run: Rc::new(|_, _| {}), side: None, verb: "" }
 }
 
 /// Every side button as a row of its own, right under its row (Settings › General › "Variants as buttons beside their command" off), in
 /// submenus too.
-fn expand_sides(items: Vec<Item>) -> Vec<Item> {
+pub(crate) fn expand_sides(items: Vec<Item>) -> Vec<Item> {
     let mut out = Vec::with_capacity(items.len() + 2);
     for item in items {
         match item {
-            Item::Action { label, icon, hint, mnemonic, enabled, checked, run, side: Some(s) } => {
-                out.push(Item::Action { label, icon, hint, mnemonic, enabled, checked, run, side: None });
-                out.push(Item::Action { label: s.tip, icon: MenuIcon::Lucide(s.icon), hint: s.keys, mnemonic: None, enabled, checked: false, run: s.run, side: None });
+            Item::Action { label, icon, hint, mnemonic, enabled, checked, run, side: Some(s), verb } => {
+                out.push(Item::Action { label, icon, hint, mnemonic, enabled, checked, run, side: None, verb });
+                out.push(Item::Action { label: s.tip, icon: MenuIcon::Lucide(s.icon), hint: s.keys, mnemonic: None, enabled, checked: false, run: s.run, side: None, verb: s.verb });
             }
             // (a pair row's halves are rows of their own too: the right one first, as they stood before)
             Item::Pair { left, right } => {
-                out.push(Item::Action { label: right.label, icon: MenuIcon::Lucide(right.icon), hint: None, mnemonic: None, enabled: true, checked: false, run: right.run, side: None });
-                out.push(Item::Action { label: left.label, icon: MenuIcon::Lucide(left.icon), hint: None, mnemonic: None, enabled: true, checked: false, run: left.run, side: None });
+                out.push(Item::Action { label: right.label, icon: MenuIcon::Lucide(right.icon), hint: None, mnemonic: None, enabled: true, checked: false, run: right.run, side: None, verb: "" });
+                out.push(Item::Action { label: left.label, icon: MenuIcon::Lucide(left.icon), hint: None, mnemonic: None, enabled: true, checked: false, run: left.run, side: None, verb: "" });
             }
             Item::Sub { hint, mnemonic, label, icon, items: Sub::Items(inner), click } => {
                 out.push(Item::Sub { hint, mnemonic, label, icon, items: Sub::Items(Rc::new(expand_sides((*inner).clone()))), click })
@@ -1787,6 +1845,8 @@ fn side_button(level: usize, ix: usize, s: &Side, p: &Palette, cx: &mut Context<
     });
     div()
         .id(("menu-side", id))
+        .role(Role::MenuItem)
+        .aria_label(s.tip.clone())
         .relative()
         .size(px(22.))
         .rounded(px(6.))
@@ -1829,7 +1889,7 @@ fn row_content(
         }
         MenuIcon::Tinted(l, c) => lucide_menu_icon(l, explorer_context, original_icons, Some(c)),
         MenuIcon::Image(img) => div()
-            .when(!enabled, |d| d.opacity(0.45))
+            .when(!enabled, |d| d.opacity(theme::DISABLED))
             .child(gpui_kit::img(img).size(icon_size()))
             .into_any_element(),
         MenuIcon::Mask(mask) => {
@@ -2068,6 +2128,7 @@ impl Render for MenuView {
         }
         div()
             .id("menu-layer")
+            .role(Role::Menu)
             .absolute()
             .inset_0()
             .track_focus(&self.focus)

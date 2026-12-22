@@ -17,6 +17,8 @@ use crate::theme::{self, Palette};
 fn small_button(id: impl Into<ElementId>, icon: L, tip: &'static str, p: &Palette, run: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(tip)
         .size(px(32.))
         .flex_shrink_0()
         .flex()
@@ -28,6 +30,7 @@ fn small_button(id: impl Into<ElementId>, icon: L, tip: &'static str, p: &Palett
         .bg(p.hover)
         .cursor_pointer()
         .tab_index(0)
+        .focus_visible(p.focus_ring())
         .hover(|s| s.bg(p.pressed))
         .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
         .child(Icon::new(icon).size(px(14.)))
@@ -180,7 +183,7 @@ fn program_row(p: &Palette, ix: usize, pi: usize, n: usize, path: &str, is_defau
                         .gap_2()
                         .items_center()
                         .child(div().text_sm().child(openrules::program_label(path)))
-                        .when(is_default, |d| d.child(div().px_1p5().rounded(px(4.)).border_1().border_color(p.accent).text_xs().text_color(p.accent).child(t!("çift tıklama")))),
+                        .when(is_default, |d| d.child(div().px_1p5().rounded(theme::RADIUS_XS).border_1().border_color(p.accent).text_xs().text_color(p.accent).child(t!("çift tıklama")))),
                 )
                 .child(div().text_xs().text_color(p.text_tertiary).overflow_hidden().text_ellipsis().whitespace_nowrap().child(path.to_string())),
         )
