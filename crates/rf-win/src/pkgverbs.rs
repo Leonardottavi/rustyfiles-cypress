@@ -237,9 +237,9 @@ thread_local! {
 
 /// The items as the shell's array (real item ids, so the command sees what Explorer would give it).
 fn item_array(items: &[PathBuf]) -> windows::core::Result<IShellItemArray> {
+    let names = items.iter().map(crate::wide::shell_name).collect::<Result<Vec<_>, _>>()?;
     let mut ids: Vec<*mut ITEMIDLIST> = Vec::new();
-    for p in items {
-        let w = crate::wide::wide(p);
+    for w in names {
         let id = unsafe { ILCreateFromPathW(PCWSTR(w.as_ptr())) };
         if !id.is_null() {
             ids.push(id);
@@ -504,6 +504,8 @@ fn parse_clsid(name: &str) -> Option<GUID> {
 
 /// The packaged apps' commands for `items` (the folder itself with `background`), as the menu shows them. On the shell STA.
 pub fn for_items(items: &[PathBuf], background: bool) -> Vec<Shown> {
+    // (some of these commands are DLLs that load into this process)
+    let Some(_asking) = crate::menu_guard::enter() else { return Vec::new() };
     let blocked = blocked();
     let wanted: Vec<Declared> = declared()
         .into_iter()

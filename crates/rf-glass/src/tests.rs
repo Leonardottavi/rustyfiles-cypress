@@ -21,13 +21,9 @@ pub(super) fn px(img: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
     [img[i], img[i + 1], img[i + 2], img[i + 3]]
 }
 
-/// What a uniform grey source must become in the middle of the glass, computed on the CPU from the look's numbers: saturation does nothing
-/// to a grey, then the contrast / lum transfer, then the tint. (Far from the edge the rim light and the dark line have faded to nothing.)
+/// What a uniform grey source must become in the middle of the glass (`Look::grey`, which the app's veil goes by), 0 to 255.
 pub(super) fn expected_centre(grey: u8, look: &Look) -> [f32; 3] {
-    let g = grey as f32 / 255.0;
-    let c = (g * (look.lum * look.contrast) + 0.5 * (1.0 - look.contrast)).clamp(0.0, 1.0);
-    let t = look.tint;
-    [0, 1, 2].map(|i| (c + (t[i] - c) * t[3]) * 255.0)
+    look.grey(grey as f32 / 255.0).map(|v| v * 255.0)
 }
 
 /// `gpu::render` at scale 1 with a look and the choice between hardware and WARP.

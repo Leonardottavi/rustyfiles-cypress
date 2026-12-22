@@ -16,7 +16,7 @@
 //!
 //! There is no polling: [`Machine::deadline`] says when the next [`Machine::tick`] is due and the caller sleeps until then.
 
-use super::layout::{Rect, px};
+use super::layout::{DockEdge, Rect, px};
 
 /// How long the pointer must rest on an icon before its preview opens.
 pub const DWELL_MS: u64 = 80;
@@ -244,9 +244,13 @@ pub fn above_icon(icon_center: i32, glass_top: i32, size: (f32, f32), scale: f32
     Rect::from_xywh(left, top, w, h)
 }
 
-/// Place an upright pop-up inward from a vertical dock, centred on its icon.
-pub fn beside_icon(icon_center: i32, glass_left: i32, size: (f32, f32), scale: f32, dock: f32, work: Rect) -> Rect {
-    let right = (glass_left - px(icon_gap(dock), scale)).min(work.right).max(work.left + 1);
+/// Place an upright pop-up inward from a vertical dock at `edge`, centred on its icon. `inner`: the glass's side that looks into the
+/// screen (`layout::inner_side`).
+pub fn beside_icon(icon_center: i32, inner: i32, edge: DockEdge, size: (f32, f32), scale: f32, dock: f32, work: Rect) -> Rect {
+    if edge == DockEdge::Left {
+        return beside_icon(icon_center, -inner, DockEdge::Right, size, scale, dock, work.mirrored()).mirrored();
+    }
+    let right = (inner - px(icon_gap(dock), scale)).min(work.right).max(work.left + 1);
     let w = px(size.0, scale).clamp(1, right - work.left);
     let h = px(size.1, scale).clamp(1, work.height().max(1));
     let top = (icon_center - h / 2).clamp(work.top, (work.bottom - h).max(work.top));

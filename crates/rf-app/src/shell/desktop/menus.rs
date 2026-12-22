@@ -12,9 +12,9 @@ use futures::channel::oneshot;
 use gpui_kit::assets::IconName as L;
 use gpui_kit::*;
 use rf_core::desktop::grid::IconSize;
-use rf_core::desktop::items::{ItemId, Origin};
+use rf_core::desktop::items::ItemId;
 use rf_core::desktop::store::SortName;
-use rf_win::ctxmenu::{ExtraItem, MenuOutcome, ShellItem, ShellTarget};
+use rf_win::ctxmenu::{MenuOutcome, ShellItem, ShellTarget};
 use rf_win::fileops::Transfer;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
@@ -22,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use super::menupoint::Via;
 use super::menu_plan::{BgCmd, BgCtx, ItemCmd, ItemCtx, Row, SORT_ORDER, ViewCmd, background_menu, item_menu, item_quick, more_prefix, size_hint, sort_choice, sort_hint, view_menu};
 use super::view::DesktopView;
+use crate::ctx_menu::{classic, shift_down};
 use crate::fluent_menu::{self, Item, Menu, MenuIcon, MenuView, Pending, Quick, Sub};
 use crate::t;
 
@@ -73,13 +74,13 @@ fn icon(l: L) -> MenuIcon {
 /// The menu entry of an item command.
 fn item_of(me: &Me, cmd: ItemCmd, paths: &[PathBuf], cx: &App) -> Item {
     match cmd {
-        ItemCmd::Open => Item::action(t!("Aç"), icon(L::SquareArrowOutUpRight), act(me, |v, w, cx| v.open_selection(w, cx))).hint(crate::keymap_editor::menu_keys("Enter", cx)),
-        ItemCmd::OpenLocation => Item::action(t!("Dosya konumunu aç"), icon(L::FolderOpen), act(me, |v, _, _| v.open_file_location())),
-        ItemCmd::OpenWith => Item::action(t!("Birlikte aç…"), icon(L::AppWindow), act(me, |v, _, cx| v.open_with_selection(cx))),
+        ItemCmd::Open => Item::action(t!("Aç"), icon(L::SquareArrowOutUpRight), act(me, |v, w, cx| v.open_selection(w, cx))).hint(crate::keymap_editor::menu_keys("Enter", cx)).verb("open"),
+        ItemCmd::OpenLocation => Item::action(t!("Dosya konumunu aç"), icon(L::FolderOpen), act(me, |v, _, _| v.open_file_location())).verb("opencontaining"),
+        ItemCmd::OpenWith => Item::action(t!("Birlikte aç…"), icon(L::AppWindow), act(me, |v, _, cx| v.open_with_selection(cx))).verb("openas"),
         ItemCmd::PinToDock => Item::action(t!("Dock'a sabitle"), icon(L::Pin), act(me, |v, _, cx| v.pin_selection_to_dock(cx))),
-        ItemCmd::CreateShortcut => Item::action(t!("Kısayol oluştur"), icon(L::Link), act(me, |v, _, cx| v.create_shortcuts(cx))),
-        ItemCmd::EmptyBin => Item::action(t!("Geri Dönüşüm Kutusu'nu boşalt"), icon(L::Trash), act(me, |v, w, cx| v.empty_bin(w, cx))),
-        ItemCmd::CopyPath => Item::action(t!("Öğe yolunu kopyala"), icon(L::ClipboardCopy), act(me, |v, _, cx| v.copy_paths_as_text(cx))).hint(crate::keymap_editor::menu_keys("Ctrl+Shift+C", cx)),
+        ItemCmd::CreateShortcut => Item::action(t!("Kısayol oluştur"), icon(L::Link), act(me, |v, _, cx| v.create_shortcuts(cx))).verb("link"),
+        ItemCmd::EmptyBin => Item::action(t!("Geri Dönüşüm Kutusu'nu boşalt"), icon(L::Trash), act(me, |v, w, cx| v.empty_bin(w, cx))).verb("empty"),
+        ItemCmd::CopyPath => Item::action(t!("Öğe yolunu kopyala"), icon(L::ClipboardCopy), act(me, |v, _, cx| v.copy_paths_as_text(cx))).hint(crate::keymap_editor::menu_keys("Ctrl+Shift+C", cx)).verb("copyaspath"),
         // the same Compress row a file window has (issue 2094): a click makes the format chosen in Settings and
         // hovering shows the archive dialog and the other formats
         ItemCmd::Compress => {
@@ -91,7 +92,7 @@ fn item_of(me: &Me, cmd: ItemCmd, paths: &[PathBuf], cx: &App) -> Item {
                 None => Item::sub(t!("Sıkıştır"), icon(L::Archive), sub_items),
             }
         }
-        ItemCmd::Properties => Item::action(t!("Özellikler"), icon(L::Wrench), act(me, |v, _, cx| v.properties(cx))).hint(crate::keymap_editor::menu_keys("Alt+Enter", cx)),
+        ItemCmd::Properties => Item::action(t!("Özellikler"), icon(L::Wrench), act(me, |v, _, cx| v.properties(cx))).hint(crate::keymap_editor::menu_keys("Alt+Enter", cx)).verb("properties"),
     }
 }
 
@@ -103,30 +104,26 @@ fn cursor() -> (i32, i32) {
     (pt.x, pt.y)
 }
 
-fn shift_held() -> bool {
-    unsafe {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
-        GetKeyState(VK_SHIFT.0 as i32) < 0
-    }
-}
-
 fn should_use_classic(always_classic: bool, shift_classic: bool, shift_held: bool) -> bool {
     always_classic || (shift_held && shift_classic)
 }
 
-const DESKTOP_MENU_REFRESH: u32 = 1;
-const DESKTOP_MENU_DISPLAY: u32 = 2;
-const DESKTOP_MENU_PERSONALIZE: u32 = 3;
-const DESKTOP_MENU_OPEN_IN_RF: u32 = 4;
+/// Whether a right click opens Windows' classic menu (not while other programs' extensions are left out after a crash: it would be
+/// empty).
+fn classic_wanted(cx: &App) -> bool {
+    let menu = &cx.global::<crate::settings::Settings>().menu;
+    should_use_classic(menu.always_classic, menu.shift_classic, shift_down()) && !rf_win::menu_guard::is_off()
+}
 
 impl DesktopView {
-    fn item_shell_target(&self, ids: &[ItemId], user_only: bool, single: bool) -> Option<ShellTarget> {
+    /// What the shell's own commands for the selection are asked for: items of one origin only (they must share a parent folder).
+    fn item_shell_target(&self, ids: &[ItemId]) -> Option<ShellTarget> {
         let first = ids.first().and_then(|i| self.item(i)).cloned();
         // (a scratch desktop's Recycle Bin is the real one: Windows' own menu for it, with its Empty command, is not offered there)
         match first.filter(|_| !self.read_only()) {
             Some(it) if it.is_virtual() && self.is_scratch() => None,
-            Some(it) if it.is_virtual() => single.then(|| ShellTarget::One(PathBuf::from(it.id.as_str()))),
-            Some(it) if user_only || ids.iter().all(|i| self.item(i).is_some_and(|x| x.origin == it.origin)) => {
+            Some(it) if it.is_virtual() => (ids.len() == 1).then(|| ShellTarget::One(PathBuf::from(it.id.as_str()))),
+            Some(it) if ids.iter().all(|i| self.item(i).is_some_and(|x| x.origin == it.origin)) => {
                 let paths = self.paths_of(ids);
                 match paths.len() {
                     0 => None,
@@ -138,48 +135,63 @@ impl DesktopView {
         }
     }
 
-    /// The menu of the selected items, at the pointer. WHICH commands it holds is `menu_plan::item_menu`'s (tested); this draws them.
+    /// Windows' classic menu for `target` with our `menu`'s rows in it, as the file list has it: a command that Windows and we both have
+    /// (Delete, Rename, Copy...) runs our way, with our questions and refusals. `same`: what was clicked is still what the rows would
+    /// work on. `ours` opens our own menu when Windows' does not come.
+    fn show_classic(&mut self, target: ShellTarget, menu: Menu, same: impl Fn(&Self) -> bool + 'static, ours: fn(&mut Self, &mut Window, &mut Context<Self>), window: &mut Window, cx: &mut Context<Self>) {
+        // (a menu still being built is of an earlier click: this one counts)
+        classic::Turn::give_up_waiting();
+        let Some(turn) = classic::Turn::take() else { return };
+        self.classic_asked += 1;
+        let asked = self.classic_asked;
+        let me = cx.entity().downgrade();
+        let ask = classic::Ask {
+            target,
+            dir: self.backend.as_ref().and_then(|b| b.target_dir()).unwrap_or_default(),
+            menu,
+            commands: Vec::new(),
+            open_in: None,
+            at: window.mouse_position(),
+            extended: shift_down(),
+        };
+        let fresh = {
+            let me = me.clone();
+            move |cx: &App| me.upgrade().is_some_and(|v| v.read(cx).classic_asked == asked && same(v.read(cx)))
+        };
+        let ours = act(&me, ours);
+        let done = move |outcome: &MenuOutcome, _: &mut Window, cx: &mut App| {
+            let _ = me.update(cx, |v, cx| match outcome {
+                MenuOutcome::NewFolder => v.new_item(true, Via::Menu, cx),
+                // what the shell did is seen by the folder watcher; a list again does no harm
+                MenuOutcome::Invoked(_) | MenuOutcome::NewFile(_) => v.refresh(cx),
+                MenuOutcome::OpenLocation(target) => {
+                    crate::dock::actions::run_rustyfiles(crate::dock::actions::show_in_folder_args(target));
+                }
+                _ => {}
+            });
+        };
+        classic::show(turn, ask, fresh, ours, done, window, cx);
+    }
+
+    /// The menu of the selected items, at the pointer: Windows' classic one with our rows, or ours.
     pub(super) fn show_item_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids = self.selection_ids();
-        if ids.is_empty() {
-            return;
-        }
-        let me = cx.entity().downgrade();
-        let user_only = ids.iter().all(|i| self.item(i).is_some_and(|it| it.origin == Origin::User));
-        let single = ids.len() == 1;
-        let shift = shift_held();
-        let menu_set = &cx.global::<crate::settings::Settings>().menu;
-        if should_use_classic(menu_set.always_classic, menu_set.shift_classic, shift) {
-            if let Some(target) = self.item_shell_target(&ids, user_only, single) {
-                let pt = cursor();
-                let (tx, rx) = oneshot::channel();
-                rf_win::sta::run_menu(move |owner| {
-                    let r = match &target {
-                        ShellTarget::One(p) => rf_win::ctxmenu::show_for_one(owner, p, pt, shift, &[]),
-                        ShellTarget::Items(paths) => rf_win::ctxmenu::show_for_items(owner, paths, pt, shift, &[]),
-                        ShellTarget::Background(dir) => rf_win::ctxmenu::show_for_background(owner, dir, pt, shift, &[]),
-                    };
-                    if let Err(e) = &r {
-                        log::warn!("desktop native item menu: {e:#}");
-                    }
-                    let _ = tx.send(r.ok());
-                });
-                cx.spawn(async move |_, cx| {
-                    let outcome = rx.await;
-                    let _ = me.update(cx, |v, cx| match outcome {
-                        Ok(Some(MenuOutcome::Rename)) => v.rename_from_menu(cx),
-                        Ok(Some(MenuOutcome::Invoked(_))) => v.refresh(cx),
-                        Ok(Some(MenuOutcome::OpenLocation(target))) => {
-                            crate::dock::actions::run_rustyfiles(crate::dock::actions::show_in_folder_args(&target));
-                        }
-                        _ => {}
-                    });
-                })
-                .detach();
-                return;
+        match self.item_shell_target(&ids).filter(|_| classic_wanted(cx)) {
+            Some(target) => {
+                let mut menu = self.item_rows(&ids, cx);
+                // (Windows' menu brings its own "Open with")
+                menu.items.retain(|i| !matches!(i, Item::Action { verb: "openas", .. }));
+                self.show_classic(target, menu, move |v| v.selection_ids() == ids, Self::show_own_item_menu, window, cx);
             }
+            None => self.show_own_item_menu(window, cx),
         }
-        let kinds = self.kinds_of(&ids);
+    }
+
+    /// The rows of the menu of `ids`. WHICH commands it holds is `menu_plan::item_menu`'s (tested); this draws them.
+    fn item_rows(&self, ids: &[ItemId], cx: &mut Context<Self>) -> Menu {
+        let me = cx.entity().downgrade();
+        let single = ids.len() == 1;
+        let kinds = self.kinds_of(ids);
         let bin_full = ids.iter().any(|i| self.item(i).is_some_and(|it| it.recycle_full == Some(true)));
         let dock_pin = single
             && super::open::hands_over()
@@ -196,20 +208,27 @@ impl DesktopView {
             .map(|row| match row {
                 Row::Sep => Item::Separator,
                 Row::More => Item::Sub { hint: None, mnemonic: None, label: t!("Diğer seçenekleri göster").into(), icon: icon(L::Ellipsis), items: Sub::Pending { key: "more", fallback: None }, click: None },
-                Row::Cmd(cmd, enabled) => item_of(&me, cmd, &self.paths_of(&ids), cx).enabled(enabled),
+                Row::Cmd(cmd, enabled) => item_of(&me, cmd, &self.paths_of(ids), cx).enabled(enabled),
             })
             .collect();
         let q = item_quick(&kinds, ctx);
         let quick = vec![
-            Quick::new(L::Scissors, t!("Kes  (Ctrl+X)"), q.cut, act(&me, |v, _, cx| v.copy_selection(Transfer::Move, cx))),
-            Quick::new(L::Copy, t!("Kopyala  (Ctrl+C)"), q.copy, act(&me, |v, _, cx| v.copy_selection(Transfer::Copy, cx))),
-            Quick::new(L::TextCursorInput, t!("Yeniden adlandır  (F2)"), q.rename, act(&me, |v, w, cx| v.begin_rename(w, cx))),
-            Quick::new(L::Trash, t!("Sil  (Del)"), q.delete, act(&me, |v, w, cx| v.delete_selection(false, w, cx))),
+            Quick::new(L::Scissors, t!("Kes  (Ctrl+X)"), q.cut, act(&me, |v, _, cx| v.copy_selection(Transfer::Move, cx))).verb("cut"),
+            Quick::new(L::Copy, t!("Kopyala  (Ctrl+C)"), q.copy, act(&me, |v, _, cx| v.copy_selection(Transfer::Copy, cx))).verb("copy"),
+            Quick::new(L::TextCursorInput, t!("Yeniden adlandır  (F2)"), q.rename, act(&me, |v, w, cx| v.begin_rename(w, cx))).verb("rename"),
+            Quick::new(L::Trash, t!("Sil  (Del)"), q.delete, act(&me, |v, w, cx| v.delete_selection(false, w, cx))).verb("delete"),
         ];
-        let view = fluent_menu::show_on_glass(Menu { quick, items }, window.mouse_position(), window, cx);
+        Menu { quick, items }
+    }
 
-        // the shell's own commands for the selection: one origin only (they must share a parent folder)
-        match self.item_shell_target(&ids, user_only, single) {
+    fn show_own_item_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids = self.selection_ids();
+        if ids.is_empty() {
+            return;
+        }
+        let menu = self.item_rows(&ids, cx);
+        let view = fluent_menu::show_on_glass(menu, window.mouse_position(), window, cx);
+        match self.item_shell_target(&ids) {
             Some(t) => self.load_shell(view.downgrade(), t, false, Vec::new(), cx),
             None => {
                 let none = self.shell_items_off();
@@ -225,45 +244,29 @@ impl DesktopView {
         Pending::Ready(Rc::new(vec![Item::action(why, MenuIcon::None, |_, _| {}).enabled(false)]))
     }
 
-    /// The menu of the empty desktop, at the pointer. WHICH commands it holds, and in which groups, is `menu_plan::background_menu`'s
-    /// (tested; it follows Windows 11's own menu); this draws them.
+    /// The menu of the empty desktop, at the pointer: Windows' classic one with our rows, or ours.
     pub(super) fn show_background_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.shell_folder().filter(|_| classic_wanted(cx)) {
+            Some(dir) => {
+                let (mut menu, own) = self.background_rows(window, cx);
+                menu.items.push(Item::Separator);
+                menu.items.extend(own);
+                self.show_classic(ShellTarget::Background(dir), menu, |_| true, Self::show_own_background_menu, window, cx);
+            }
+            None => self.show_own_background_menu(window, cx),
+        }
+    }
+
+    /// The folder whose own shell commands the empty desktop offers: none in the read-only preview.
+    fn shell_folder(&self) -> Option<PathBuf> {
+        self.backend.as_ref().and_then(|b| b.target_dir()).filter(|_| !self.read_only())
+    }
+
+    /// The rows of the empty desktop's menu, and ours that stand at the head of "more options". WHICH commands it holds, and in which
+    /// groups, is `menu_plan::background_menu`'s (tested; it follows Windows 11's own menu); this draws them.
+    fn background_rows(&self, window: &Window, cx: &mut Context<Self>) -> (Menu, Vec<Item>) {
         let me = cx.entity().downgrade();
         let read_only = self.read_only();
-        let shift = shift_held();
-        let menu_set = &cx.global::<crate::settings::Settings>().menu;
-        if should_use_classic(menu_set.always_classic, menu_set.shift_classic, shift) && !read_only {
-            if let Some(dir) = self.backend.as_ref().and_then(|b| b.target_dir()) {
-                let pt = cursor();
-                let extra = vec![
-                    ExtraItem { id: DESKTOP_MENU_REFRESH, label: t!("Yenile\tCtrl+R").into(), enabled: true },
-                    ExtraItem { id: DESKTOP_MENU_DISPLAY, label: t!("Görüntü ayarları").into(), enabled: true },
-                    ExtraItem { id: DESKTOP_MENU_PERSONALIZE, label: t!("Kişiselleştir").into(), enabled: true },
-                    ExtraItem { id: DESKTOP_MENU_OPEN_IN_RF, label: t!("rustyfiles'ta aç").into(), enabled: true },
-                ];
-                let (tx, rx) = oneshot::channel();
-                rf_win::sta::run_menu(move |owner| {
-                    let r = rf_win::ctxmenu::show_for_background(owner, &dir, pt, shift, &extra);
-                    if let Err(e) = &r {
-                        log::warn!("desktop native background menu: {e:#}");
-                    }
-                    let _ = tx.send(r.ok());
-                });
-                cx.spawn(async move |_, cx| {
-                    let outcome = rx.await;
-                    let _ = me.update(cx, |v, cx| match outcome {
-                        Ok(Some(MenuOutcome::Custom(DESKTOP_MENU_REFRESH))) => v.refresh(cx),
-                        Ok(Some(MenuOutcome::Custom(DESKTOP_MENU_DISPLAY))) => v.open_settings_page("ms-settings:display"),
-                        Ok(Some(MenuOutcome::Custom(DESKTOP_MENU_PERSONALIZE))) => v.open_settings_page("ms-settings:personalization"),
-                        Ok(Some(MenuOutcome::Custom(DESKTOP_MENU_OPEN_IN_RF))) => v.open_desktop_folder(cx),
-                        Ok(Some(MenuOutcome::Invoked(_))) => v.refresh(cx),
-                        _ => {}
-                    });
-                })
-                .detach();
-                return;
-            }
-        }
         let (size, sort, align, auto) = {
             let st = self.store.get();
             (st.icon_size_step(), st.sort, st.align_to_grid, st.auto_arrange)
@@ -330,8 +333,8 @@ impl DesktopView {
                     // Desktop: archive, send to, templates) are not offered at all
                     BgCmd::New if read_only => Item::action(t!("Yeni"), icon(L::CirclePlus), |_, _| {}).enabled(false),
                     BgCmd::New => Item::Sub { hint: None, mnemonic: None, label: t!("Yeni").into(), icon: icon(L::CirclePlus), items: Sub::Pending { key: "new", fallback: Some(Rc::new(own_new_items(&me))) }, click: None },
-                    BgCmd::Paste => Item::action(t!("Yapıştır"), icon(L::ClipboardPaste), act(&me, |v, w, cx| v.paste(Via::Menu, w, cx))).hint(crate::keymap_editor::menu_keys("Ctrl+V", cx)),
-                    BgCmd::PasteShortcut => Item::action(t!("Kısayol yapıştır"), icon(L::Link), act(&me, |v, _, cx| v.paste_shortcuts(cx))),
+                    BgCmd::Paste => Item::action(t!("Yapıştır"), icon(L::ClipboardPaste), act(&me, |v, w, cx| v.paste(Via::Menu, w, cx))).hint(crate::keymap_editor::menu_keys("Ctrl+V", cx)).verb("paste"),
+                    BgCmd::PasteShortcut => Item::action(t!("Kısayol yapıştır"), icon(L::Link), act(&me, |v, _, cx| v.paste_shortcuts(cx))).verb("pastelink"),
                     BgCmd::Undo(what) => Item::action(format!("{}: {what}", t!("Geri al")), icon(L::Undo2), act(&me, |_, _, cx| crate::undo::undo(cx))).hint(crate::keymap_editor::menu_keys("Ctrl+Z", cx)),
                     BgCmd::Redo(what) => Item::action(format!("{}: {what}", t!("Yinele")), icon(L::Redo2), act(&me, |_, _, cx| crate::undo::redo(cx))).hint(crate::keymap_editor::menu_keys("Ctrl+Y", cx)),
                     BgCmd::OpenTerminal => Item::action(t!("Terminalde Aç"), icon(L::SquareTerminal), act(&me, |v, _, _| v.open_terminal_here())),
@@ -345,19 +348,23 @@ impl DesktopView {
             })
             .collect();
         // Windows 11's desktop menu has no paste button above it: the menu is only its rows
-        let view = fluent_menu::show_on_glass(Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
-        let own = more_prefix(&ctx);
-        match self.backend.as_ref().and_then(|b| b.target_dir()).filter(|_| !read_only) {
+        (Menu { quick: Vec::new(), items }, more_prefix(&ctx).into_iter().map(|c| own_more_item(&me, c)).collect())
+    }
+
+    fn show_own_background_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (menu, own) = self.background_rows(window, cx);
+        let view = fluent_menu::show_on_glass(menu, window.mouse_position(), window, cx);
+        match self.shell_folder() {
             Some(dir) => self.load_shell(view.downgrade(), ShellTarget::Background(dir), true, own, cx),
             None => {
-                let none = with_own(own.iter().map(|c| own_more_item(&me, c.clone())).collect(), self.shell_items_off());
+                let none = with_own(own, self.shell_items_off());
                 view.update(cx, |m, cx| m.set_pending("more", none, cx));
             }
         }
     }
 
     /// Fills "Show more options" (and, for the background, the shell's templates under "New") when the shell has answered.
-    fn load_shell(&mut self, menu: WeakEntity<MenuView>, target: ShellTarget, background: bool, own: Vec<BgCmd>, cx: &mut Context<Self>) {
+    fn load_shell(&mut self, menu: WeakEntity<MenuView>, target: ShellTarget, background: bool, own: Vec<Item>, cx: &mut Context<Self>) {
         let (tx, rx) = oneshot::channel();
         rf_win::sta::run_menu(move |owner| {
             let _ = tx.send(rf_win::ctxmenu::build(owner, &target, false).map_err(|e| format!("{e:#}")));
@@ -374,7 +381,7 @@ impl DesktopView {
                     }
                 };
                 // (ours first, whatever the shell answered: they are there even when it did not)
-                let more = with_own(own.iter().map(|c| own_more_item(&me, c.clone())).collect(), more);
+                let more = with_own(own, more);
                 let inline = !cx.global::<crate::settings::Settings>().menu.shell_submenu;
                 if let Some(m) = menu.upgrade() {
                     m.update(cx, |m, cx| {

@@ -268,7 +268,7 @@ impl ChoiceView {
             let box_el = div()
                 .size(px(16.))
                 .flex_shrink_0()
-                .rounded(px(4.))
+                .rounded(theme::RADIUS_XS)
                 .border_1()
                 .border_color(if on { p.accent } else { p.border })
                 .flex()
@@ -284,7 +284,7 @@ impl ChoiceView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(4.))
+                .rounded(theme::RADIUS_XS)
                 .when(folder, |d| {
                     d.hover(|s| s.bg(p.hover))
                         .child(Icon::new(if open { L::ChevronDown } else { L::ChevronRight }).size(px(14.)).text_color(p.text_secondary))
@@ -361,7 +361,7 @@ impl Render for ChoiceView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(hsla(0., 0., 0., 0.35))
+            .bg(theme::SCRIM_MODAL)
             .occlude()
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|v, ev: &KeyDownEvent, window, cx| match ev.keystroke.key.as_str() {
@@ -383,11 +383,7 @@ impl Render for ChoiceView {
                     .h(px(560.))
                     .max_h(relative(0.9))
                     .max_w(relative(0.95))
-                    .rounded(theme::RADIUS)
-                    .bg(p.card_bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .shadow_lg()
+                    .map(|d| p.float_card(d))
                     .overflow_hidden()
                     .text_color(p.text)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -429,7 +425,8 @@ impl Render for ChoiceView {
                                 close(window, cx);
                             })))
                             .child(button("tc-download", t!("İndir").into(), true).on_click(cx.listener(|v, _, window, cx| v.download(window, cx)))),
-                    ),
+                    )
+                    .map(|card| theme::arrive(card, "torrent-choice-in", true)),
             )
     }
 }

@@ -953,7 +953,7 @@ impl RecycleView {
         b.cur = cur;
         // (the rows start under the list's padding)
         let pad = f32::from(LIST_PAD);
-        let now = rf_core::recycle_bin::band_selection(&self.order, &b.base, f32::from(b.start.y) - pad, f32::from(cur.y) - pad, f32::from(theme::ROW_H));
+        let now = rf_core::recycle_bin::band_selection(&self.order, &b.base, f32::from(b.start.y) - pad, f32::from(cur.y) - pad, f32::from(theme::row_h()));
         self.selected = now;
         cx.notify();
     }
@@ -1155,7 +1155,7 @@ impl Render for RecycleView {
                                 .group("rbrow")
                                 .when_some(tip, |d, tip| d.tooltip(tip))
                                 .w_full()
-                                .h(theme::ROW_H)
+                                .h(theme::row_h())
                                 .px_3()
                                 .gap_2()
                                 .items_center()

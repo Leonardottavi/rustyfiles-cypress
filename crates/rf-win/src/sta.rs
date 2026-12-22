@@ -40,6 +40,8 @@ static CLIPBOARD_THREAD: OnceLock<ShellThread> = OnceLock::new();
 /// The threads of [`run_menu`]: context menus' own STA, where their sessions live. The last one is the one in use; the ones before
 /// it got stuck in a job and were left behind (they still finish their own queue if their job ever returns).
 static MENU_THREADS: Mutex<Vec<&'static ShellThread>> = Mutex::new(Vec::new());
+/// The threads of [`run_classic`], in the same way.
+static CLASSIC_THREADS: Mutex<Vec<&'static ShellThread>> = Mutex::new(Vec::new());
 /// A menu thread busy with one job for longer than this is taken as stuck: the next menu job gets a new thread.
 const MENU_STUCK_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
 const WM_RUN: u32 = WM_APP + 1;
@@ -62,10 +64,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 
+fn menu_thread(hwnd: HWND) -> Option<&'static ShellThread> {
+    [&MENU_THREADS, &CLASSIC_THREADS].iter().find_map(|threads| threads.lock().iter().copied().find(|t| t.hwnd == hwnd.0 as isize))
+}
+
 fn drain(hwnd: HWND) {
     // (all STA threads share this window procedure: the window says whose queue it is)
     let fixed = [THREAD.get(), DRAG_THREAD.get(), PREVIEW_THREAD.get(), CLIPBOARD_THREAD.get()].into_iter().flatten().find(|t| t.hwnd == hwnd.0 as isize);
-    let Some(t) = fixed.or_else(|| MENU_THREADS.lock().iter().copied().find(|t| t.hwnd == hwnd.0 as isize)) else { return };
+    let Some(t) = fixed.or_else(|| menu_thread(hwnd)) else { return };
     loop {
         let job = t.queue.lock().pop_front();
         match job {
@@ -179,21 +185,45 @@ pub fn run_clipboard(f: impl FnOnce(HWND) + Send + 'static) {
 /// server never answered its activation, and every later menu stood at "Loading..."; a cancel of the call did not free it). So a
 /// thread busy with one job for longer than [`MENU_STUCK_AFTER`] is left behind and the next job starts a new menu thread.
 pub fn run_menu(f: impl FnOnce(HWND) + Send + 'static) {
+    post_unless_stuck(&MENU_THREADS, "rf-menu-sta", Box::new(f));
+}
+
+/// Runs `f`, which opens Windows' classic menu, on a thread of its own like [`run_menu`]'s: neither a packaged command that never
+/// answers there nor a slow property column on the shell thread may hold it back.
+pub fn run_classic(f: impl FnOnce(HWND) + Send + 'static) {
+    post_unless_stuck(&CLASSIC_THREADS, "rf-classic-sta", Box::new(f));
+}
+
+/// Runs `f`, which waits for the user (an open menu), inside a job of the thread with the window `owner`: the thread does not count as
+/// stuck meanwhile, however long the menu stays open.
+pub(crate) fn while_user_decides<R>(owner: HWND, f: impl FnOnce() -> R) -> R {
+    let busy = |since| {
+        if let Some(t) = menu_thread(owner) {
+            *t.busy_since.lock() = since;
+        }
+    };
+    busy(None);
+    let r = f();
+    busy(Some(std::time::Instant::now()));
+    r
+}
+
+fn post_unless_stuck(threads: &'static Mutex<Vec<&'static ShellThread>>, name: &str, f: Job) {
     let t = {
-        let mut threads = MENU_THREADS.lock();
+        let mut threads = threads.lock();
         match threads.last().copied() {
             Some(t) if !is_stuck(*t.busy_since.lock(), std::time::Instant::now(), MENU_STUCK_AFTER) => t,
             last => {
                 if last.is_some() {
                     log::warn!("menus: the menu thread has been busy with one job for over {} s; a new one takes the menus", MENU_STUCK_AFTER.as_secs());
                 }
-                let fresh: &'static ShellThread = Box::leak(Box::new(start("rf-menu-sta", true)));
+                let fresh: &'static ShellThread = Box::leak(Box::new(start(name, true)));
                 threads.push(fresh);
                 fresh
             }
         }
     };
-    post(t, Box::new(f));
+    post(t, f);
 }
 
 /// Whether a thread that began its current job at `since` (`None`: idle) is stuck by `now`.

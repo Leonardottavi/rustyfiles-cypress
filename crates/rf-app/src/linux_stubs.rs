@@ -269,6 +269,9 @@ pub mod glass {
     }
     pub fn forget_window(_hwnd: isize) {}
     pub fn row_radius(height: f32) -> Pixels { px(height * 0.25) }
+    pub fn behind(_hwnd: isize, _dark: bool) -> Option<Rgba> { None }
+    pub fn look_behind(_hwnd: isize) -> bool { false }
+    pub fn next_look(_hwnd: isize, rest: std::time::Duration) -> std::time::Duration { rest }
 }
 
 pub mod glass_watch {
@@ -278,6 +281,7 @@ pub mod glass_watch {
         pub fn start(_hwnd: isize, _dark: bool) -> Self { Self }
         pub fn start_panel(_hwnd: isize, _dark: bool) -> Self { Self }
         pub fn fallback(&self) -> bool { true }
+        pub fn fill(&self, p: &crate::theme::Palette) -> Hsla { panel_fill(p.dark, true) }
         pub fn done(&self) -> bool { true }
         pub fn settled(&self) -> bool { false }
         pub fn tick(&mut self) -> bool { false }

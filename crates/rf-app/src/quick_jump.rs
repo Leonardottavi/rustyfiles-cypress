@@ -594,7 +594,7 @@ impl Render for QuickJump {
             .top_0()
             .left_0()
             .size_full()
-            .bg(hsla(0., 0., 0., 0.25))
+            .bg(theme::SCRIM_LIGHT)
             .occlude()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(QuickJumpEvent::Dismiss)))
             .child(
@@ -607,11 +607,7 @@ impl Render for QuickJump {
                     .w(px(620.))
                     .p_2()
                     .gap_2()
-                    .rounded(theme::RADIUS)
-                    .bg(p.card_bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .shadow_lg()
+                    .map(|d| p.float_card(d))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                         let n = this.row_count();
@@ -675,7 +671,8 @@ impl Render for QuickJump {
                             .text_color(p.text_tertiary)
                             .child(footer_tip)
                             .when_some(hint_text, |d, h| d.child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(h))),
-                    ),
+                    )
+                    .map(|card| theme::arrive(card, "quick-jump-in", true)),
             )
     }
 }

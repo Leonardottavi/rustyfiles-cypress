@@ -108,10 +108,10 @@ pub struct SubInfo {
 }
 
 impl SubInfo {
-    /// The page's name as shown: the Dock's island pages are "top" and "bottom" with the Dock on the right edge of the screen
+    /// The page's name as shown: the Dock's island pages are "top" and "bottom" with the Dock at a side edge of the screen
     /// (discussion 1594: "Dock: left island" named the island at the top). Turkish source text, translated where it is drawn.
     pub fn shown_name(&self) -> &'static str {
-        match (self.sub, crate::settings::dock_on_right()) {
+        match (self.sub, crate::settings::dock_is_vertical()) {
             (Sub::DockLeft, true) => "Dock: üst ada",
             (Sub::DockRight, true) => "Dock: alt ada",
             _ => self.name,

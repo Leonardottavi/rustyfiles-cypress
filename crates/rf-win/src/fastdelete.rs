@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::fileops::Tracker;
+use crate::wide::as_written;
 
 fn is_reparse(m: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
@@ -29,6 +30,7 @@ fn dir_attr(m: &std::fs::Metadata) -> bool {
 
 /// Removes a file, clearing the read-only attribute if that is what stops it.
 fn remove_file(p: &Path) -> std::io::Result<()> {
+    let p = &as_written(p);
     match std::fs::remove_file(p) {
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             let mut perm = std::fs::symlink_metadata(p)?.permissions();
@@ -46,6 +48,7 @@ fn remove_file(p: &Path) -> std::io::Result<()> {
 
 /// A folder entry: links / junctions to folders are removed with `remove_dir` (the link only).
 fn remove_link_or_dir(p: &Path) -> std::io::Result<()> {
+    let p = &as_written(p);
     std::fs::remove_dir(p).or_else(|e| {
         // a read-only folder can't be removed either
         let mut perm = std::fs::symlink_metadata(p)?.permissions();
@@ -62,7 +65,7 @@ fn remove_link_or_dir(p: &Path) -> std::io::Result<()> {
 /// Walks `root` without following links: files (including links to files), folder links,
 /// and real folders in walk order (parents before children).
 fn walk(root: &Path, files: &mut Vec<PathBuf>, links: &mut Vec<PathBuf>, dirs: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    let mut stack = vec![root.to_path_buf()];
+    let mut stack = vec![as_written(root)];
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(&d)? {
             let e = e?;
@@ -128,7 +131,7 @@ fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut to_shell = Vec::new();
     for p in paths {
-        let m = match std::fs::symlink_metadata(p) {
+        let m = match std::fs::symlink_metadata(as_written(p)) {
             Ok(m) => m,
             // with no shell to hand it to, an item that is already gone is simply done
             Err(e) if !shell_fallback && e.kind() == std::io::ErrorKind::NotFound => continue,
@@ -195,7 +198,7 @@ fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_
     }
     report(None);
     // whatever is still there goes to the shell (it shows what is wrong, offers elevation)
-    let left: Vec<PathBuf> = paths.iter().filter(|p| std::fs::symlink_metadata(p).is_ok() && !to_shell.contains(p)).cloned().collect();
+    let left: Vec<PathBuf> = paths.iter().filter(|p| std::fs::symlink_metadata(as_written(p)).is_ok() && !to_shell.contains(p)).cloned().collect();
     to_shell.extend(left);
     let mut ok = true;
     if !shell_fallback {

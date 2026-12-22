@@ -31,7 +31,15 @@ use crate::tbmodel::{MonitorGeom, WorkChange};
 pub enum DockEdge {
     #[default]
     Bottom,
+    Left,
     Right,
+}
+
+impl DockEdge {
+    /// The dock stands upright at a side of the screen: its islands are one above the other.
+    pub const fn is_vertical(self) -> bool {
+        matches!(self, DockEdge::Left | DockEdge::Right)
+    }
 }
 
 /// A monitor minus the dock's reservation. Leave at least one pixel of usable space.
@@ -40,6 +48,7 @@ pub fn monitor_less_band_on(monitor: [i32; 4], thickness: i32, edge: DockEdge) -
     let thickness = thickness.max(1);
     match edge {
         DockEdge::Bottom => [left, top, right, (bottom - thickness).max(top + 1)],
+        DockEdge::Left => [(left + thickness).min(right - 1), top, right, bottom],
         DockEdge::Right => [left, top, (right - thickness).max(left + 1), bottom],
     }
 }
@@ -219,6 +228,7 @@ impl EdgePlan {
         let target = band.map_or(m.rect, |thickness| monitor_less_band_on(m.rect, thickness, edge));
         Some(match edge {
             DockEdge::Bottom => [l, target[3], r, b],
+            DockEdge::Left => [l, t, target[0], b],
             DockEdge::Right => [target[2], t, r, b],
         })
     }
@@ -408,6 +418,24 @@ mod tests {
             assert_eq!(p.originals()[0].from, strip);
             assert_eq!(p.dock_edge_on(Some(72), DockEdge::Right), Some(right));
             assert_eq!(p.dock_edge_on(None, DockEdge::Right), Some([0, 100, 0, 1180]));
+        }
+    }
+
+    #[test]
+    fn a_left_band_is_cut_from_the_left() {
+        let rect = [-1920, 100, 0, 1180];
+        let expected = [-1848, 100, 0, 1180];
+        assert_eq!(monitor_less_band_on(rect, 72, DockEdge::Left), expected);
+        assert_eq!(monitor_less_band_on(rect, 5000, DockEdge::Left), [-1, 100, 0, 1180], "never an empty work area");
+        // whatever edge Explorer's taskbar has, a band of ours that Explorer still holds is known, and the user's own area is kept
+        for bar in [[-1920, 1132, 0, 1180], [-1920, 100, -1872, 1180], [-48, 100, 0, 1180], [-1920, 100, 0, 148]] {
+            let strip = without_strip(rect, bar);
+            let registered = monitor_less_band_on(strip, 72, DockEdge::Left);
+            let p = plan_edge_bands_on(&[mon("A", rect, registered, true)], &[bar], Some(72), &[], &[], DockEdge::Left);
+            assert_eq!(p.changes()[0].to, expected);
+            assert_eq!(p.originals()[0].from, strip);
+            assert_eq!(p.dock_edge_on(Some(72), DockEdge::Left), Some([-1920, 100, -1848, 1180]));
+            assert_eq!(p.dock_edge_on(None, DockEdge::Left), Some([-1920, 100, -1920, 1180]));
         }
     }
 

@@ -623,15 +623,14 @@ fn confirm_shortcut_change(path: &Path, old_target: &str, old_args: &str, target
     answer == IDYES
 }
 
-/// The Public Desktop as Windows reports it, canonical.
+/// The Public Desktop as Windows reports it, canonical (so in the `\\?\` form, which [`shared_items`] rests on), or nothing.
 fn public_desktop() -> Option<PathBuf> {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{FOLDERID_PublicDesktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
     let p = unsafe { SHGetKnownFolderPath(&FOLDERID_PublicDesktop, KF_FLAG_DEFAULT, None) }.ok()?;
     let s = unsafe { p.to_string() }.ok();
     unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
-    let raw = PathBuf::from(s?);
-    Some(std::fs::canonicalize(&raw).unwrap_or(raw))
+    std::fs::canonicalize(s?).ok()
 }
 
 /// Asks, in the helper's own window, whether these items of the desktop every account shares may be deleted for good. Turkish or Russian
@@ -670,7 +669,27 @@ fn confirm_shared_delete(names: &[String]) -> bool {
     answer == IDYES
 }
 
-/// `deleteshared`: every path must lie directly in the Public Desktop (by its text and by its folder on the disk), or nothing is done;
+/// The items `paths` name, each directly in `public` (the canonical Public Desktop) by its text and by its folder on the disk; `None`
+/// when one of them is not. They come back as names in `public`, whose `\\?\` form takes them as written: by the plain path Windows drops
+/// a dot or a space at the end of a name, and `x.` deleted the `x` beside it.
+fn shared_items(paths: &[String], public: &Path) -> Option<Vec<PathBuf>> {
+    let public_text = crate::norm_win_path(public);
+    paths
+        .iter()
+        .map(|raw| {
+            // (a `/` is a part of the name in the `\\?\` form)
+            let p = PathBuf::from(raw.replace('/', "\\"));
+            let folder = std::fs::canonicalize(p.parent()?).ok()?;
+            if !crate::is_direct_child_of(&p, public) || crate::norm_win_path(&folder) != public_text {
+                return None;
+            }
+            let item = public.join(p.file_name()?);
+            std::fs::symlink_metadata(&item).is_ok().then_some(item)
+        })
+        .collect()
+}
+
+/// `deleteshared`: every path must name an item directly in the Public Desktop ([`shared_items`]), or nothing is done;
 /// then the helper asks, and deletes what was named: a link as a link (what it points at stays), a folder with what is in it.
 /// Answers `ok`, `declined`, `err refused` or `err <n> left`.
 fn serve_delete_shared(pipe: HANDLE, paths: &[String]) {
@@ -678,16 +697,10 @@ fn serve_delete_shared(pipe: HANDLE, paths: &[String]) {
         write_line(pipe, "err refused");
         return;
     };
-    let mut items = Vec::with_capacity(paths.len());
-    for raw in paths {
-        let p = PathBuf::from(raw);
-        let parent_ok = p.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| crate::norm_win_path(&d) == crate::norm_win_path(&public));
-        if !crate::is_direct_child_of(&p, &public) || !parent_ok || std::fs::symlink_metadata(&p).is_err() {
-            write_line(pipe, "err refused");
-            return;
-        }
-        items.push(p);
-    }
+    let Some(items) = shared_items(paths, &public) else {
+        write_line(pipe, "err refused");
+        return;
+    };
     let names: Vec<String> = items.iter().map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).collect();
     if !confirm_shared_delete(&names) {
         write_line(pipe, "declined");
@@ -697,7 +710,8 @@ fn serve_delete_shared(pipe: HANDLE, paths: &[String]) {
     write_line(pipe, &if left == 0 { "ok".to_string() } else { format!("err {left} left") });
 }
 
-/// One item, never following a link: a link is removed as itself, a folder with what is in it, a file with its read-only mark taken off.
+/// One item of [`shared_items`], never following a link: a link is removed as itself, a folder with what is in it, a file with its
+/// read-only mark taken off.
 fn delete_item(p: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(p)?;
     if meta.file_type().is_symlink() {
@@ -1162,4 +1176,57 @@ pub fn run_elevated(helper: &Path, args: &str) -> PromptResult {
         let _ = CloseHandle(info.hProcess);
     }
     PromptResult::Ran(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An empty folder standing in for the Public Desktop, canonical as [`public_desktop`] gives it (so names joined to it are taken as
+    /// written), and its path as a caller writes it.
+    fn scratch(name: &str) -> (PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("rf-elevate-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = std::fs::canonicalize(dir).unwrap();
+        let plain = dir.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        (dir, plain)
+    }
+
+    #[test]
+    fn an_item_whose_name_ends_in_a_dot_or_space_is_deleted_and_its_neighbour_stays() {
+        let (dir, plain) = scratch("dots");
+        for (chosen, other) in [("a.lnk.", "a.lnk"), ("b.lnk ", "b.lnk")] {
+            std::fs::write(dir.join(chosen), "chosen").unwrap();
+            std::fs::write(dir.join(other), "other").unwrap();
+        }
+        for (folder, file) in [("tools.", "chosen"), ("tools", "other")] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            std::fs::write(dir.join(folder).join(file), file).unwrap();
+        }
+        // (every way of writing the folder that is accepted leads to the same item)
+        let asked = [format!(r"{plain}\a.lnk."), format!(r"\\?\{plain}/b.lnk "), format!(r"{}/tools.\", plain.replace('\\', "/"))];
+        for p in asked.into_iter().filter_map(|p| shared_items(&[p], &dir)).flatten() {
+            let _ = delete_item(&p);
+        }
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(left, ["a.lnk", "b.lnk", "tools"]);
+    }
+
+    /// Only the check is called, never the delete: Windows reads `.. ` as the folder above, with everything in it.
+    #[test]
+    fn a_path_that_means_the_desktop_itself_or_the_folder_above_is_refused() {
+        let (dir, plain) = scratch("above");
+        std::fs::write(dir.join("a.lnk"), "a").unwrap();
+        let good = format!(r"{plain}\a.lnk");
+        let taken: Vec<&str> = ["..", ".. ", r"..\", ".. .", "...", ".", ". ", " ", "a.lnk::$DATA", "::$INDEX_ALLOCATION", "missing"]
+            .into_iter()
+            .filter(|n| [plain.clone(), format!(r"\\?\{plain}")].iter().any(|d| shared_items(&[good.clone(), format!(r"{d}\{n}")], &dir).is_some()))
+            .collect();
+        let alone = shared_items(&[good], &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(taken, Vec::<&str>::new());
+        assert_eq!(alone, Some(vec![dir.join("a.lnk")]));
+    }
 }

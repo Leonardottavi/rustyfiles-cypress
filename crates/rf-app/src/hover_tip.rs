@@ -676,7 +676,7 @@ impl Render for HoverTipView {
             .flex_col()
             .items_start()
             .rounded(theme::RADIUS)
-            .bg(self.glass.as_ref().map_or(p.card_bg, |g| glass_watch::panel_fill(p.dark, g.fallback())))
+            .bg(self.glass.as_ref().map_or(p.card_bg, |g| g.fill(&p)))
             .border_1()
             .border_color(p.border)
             .px(px(10.))

@@ -175,6 +175,8 @@ mod rtl;
 mod whats_new;
 pub(crate) mod toolbar_layout;
 mod theme;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod veil;
 mod themes;
 mod theme_bundle;
 mod themes_market;
@@ -643,6 +645,7 @@ pub(crate) fn activate_main_services(cx: &mut App) {
     // Ferry (off until the user turns it on): only the main process listens
     ferry::init(cx);
     cx.background_spawn(async { crate::admin_helper::check_version() }).detach();
+    notices::check(cx);
 }
 
 fn open_main_window_handle(
@@ -1706,6 +1709,7 @@ pub fn main() {
         if !rf_win::encoding::user_locale_is_turkish() {
             rf_core::textload::set_locale_hint(None);
         }
+        settings::follow_animations(cx);
         settings::apply_component_theme(cx);
         settings::prewarm_icon_pack(cx);
         cx.set_global(tags::load());
@@ -1732,6 +1736,7 @@ pub fn main() {
         }
         // copies and moves keep a crash-safe journal there (see rf_win::fastcopy)
         if let Some(d) = settings::app_dir() {
+            guard_menus(&d, cx);
             rf_win::fastcopy::set_journal_dir(d.join("jobs"));
         }
         // folder sizes survive a restart (shown at once, measured again when asked for)
@@ -1901,10 +1906,61 @@ pub fn main() {
         cx.activate(true);
     });
     rf_win::handover::trace("main: event loop ended");
+    rf_win::menu_guard::finish();
     // (the host's process says why it ended when no earlier line did)
     shell::exits::after_run();
     if dock::restart_requested() {
         restart_host_after_run();
+    }
+}
+
+/// The menus keep the mark that tells a crash inside another program's extension under `settings` (`rf_win::menu_guard`).
+/// It is cleared on the app's way out: at the end of a Windows session GPUI leaves with `exit(0)`, and `main` never gets past its loop.
+fn guard_menus(settings: &std::path::Path, cx: &mut App) {
+    rf_win::menu_guard::set_folder(settings);
+    cx.on_app_quit(|_| {
+        rf_win::menu_guard::finish();
+        std::future::ready(())
+    })
+    .detach();
+}
+
+#[cfg(all(test, windows))]
+mod menu_guard_tests {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, PostMessageW, WM_ENDSESSION};
+
+    /// Windows ends the session while another program's menu extension is asked: GPUI leaves with `exit(0)` then, and nothing after
+    /// its event loop runs. Played in a process of its own that opens no window: it sends the message to itself.
+    #[test]
+    fn a_sign_out_during_a_menu_is_no_crash() {
+        const FOLDER: &str = "RF_TEST_MENU_GUARD";
+        if let Some(dir) = std::env::var_os(FOLDER) {
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(20));
+                std::process::exit(9);
+            });
+            gpui_kit::application().run(move |cx| {
+                super::guard_menus(dir.as_ref(), cx);
+                std::mem::forget(rf_win::menu_guard::enter());
+                unsafe extern "system" fn end(window: HWND, _: LPARAM) -> windows::core::BOOL {
+                    let _ = unsafe { PostMessageW(Some(window), WM_ENDSESSION, WPARAM(1), LPARAM(0)) };
+                    true.into()
+                }
+                let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(end), LPARAM(0)) };
+            });
+            panic!("the event loop came back: this was not the end of a session");
+        }
+        let dir = std::env::temp_dir().join(format!("rf-sign-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ended = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "menu_guard_tests::a_sign_out_during_a_menu_is_no_crash"])
+            .env(FOLDER, &dir).output().unwrap();
+        assert!(ended.status.success(), "{ended:?}");
+        let marks: Vec<u64> = std::fs::read_dir(dir.join("shell-menu")).unwrap().map(|e| std::fs::metadata(e.unwrap().path()).unwrap().len()).collect();
+        assert_eq!(marks, [0], "a mark with a byte in it is a crash to the next start");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

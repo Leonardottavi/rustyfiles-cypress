@@ -58,11 +58,12 @@ pub fn place(glass: Rect, size: (f32, f32), scale: f32, side: Side, work: Rect) 
 }
 
 /// Places a panel inward from the active dock edge, keeping the panel upright.
-/// In a right-side dock the first and last islands align the panel to their top
+/// In a vertical dock the first and last islands align the panel to their top
 /// and bottom respectively, just as they align left and right on the bottom dock.
 pub fn place_on_edge(glass: Rect, size: (f32, f32), scale: f32, side: Side, work: Rect, edge: DockEdge) -> Rect {
     match edge {
         DockEdge::Bottom => place(glass, size, scale, side, work),
+        DockEdge::Left => place_on_edge(glass.mirrored(), size, scale, side, work.mirrored(), DockEdge::Right).mirrored(),
         DockEdge::Right => {
             let right = (glass.left - px(GAP, scale)).min(work.right).max(work.left + 1);
             let w = px(size.0, scale).clamp(1, right - work.left);
@@ -102,6 +103,10 @@ pub fn clear_of_islands(panel: Rect, others: &[Rect], scale: f32, work: Rect, ed
                 .max(work.top + 1);
             let top = (bottom - panel.height()).max(work.top);
             Rect::from_xywh(panel.left, top, panel.width(), (bottom - top).max(1))
+        }
+        DockEdge::Left => {
+            let others: Vec<Rect> = others.iter().map(Rect::mirrored).collect();
+            clear_of_islands(panel.mirrored(), &others, scale, work.mirrored(), DockEdge::Right).mirrored()
         }
         DockEdge::Right => {
             let right = others
@@ -332,7 +337,7 @@ pub enum FrontIs {
     Other,
     /// A panel's own window (another panel easing out): the window it remembered is still the one to go back to.
     PanelSlot,
-    /// One of the dock's islands. They are never activated, except while the keyboard is in the tray strip; the island is no window to go
+    /// One of the dock's islands. They are never activated, except while the keyboard walks the dock (Win+T); the island is no window to go
     /// back to, so remembering it would hand the keyboard to a window that ignores keys.
     Island,
 }
@@ -343,8 +348,8 @@ pub const PREVIOUS_HINT_MS: u64 = 2_000;
 
 /// The window to remember as the one that had the keyboard when a panel opens: `Some(window)` replaces what was remembered (0: nothing
 /// to go back to), `None` leaves it. `hint` is a window that the opener handed over (with its age in ms) because it knows better than the
-/// foreground does: the tray strip, when the keyboard walk in it opens the overflow panel, hands over the program the keyboard was taken
-/// from, because the foreground is the island by then.
+/// foreground does: a panel that gives way to another one hands over the program it would have given the keyboard back to, because the
+/// foreground is whatever Windows activated when it went.
 pub fn previous_on_open(front: isize, whose: FrontIs, hint: Option<(isize, u64)>) -> Option<isize> {
     if let Some((window, age_ms)) = hint
         && age_ms <= PREVIOUS_HINT_MS
@@ -659,6 +664,33 @@ mod tests {
         assert_eq!(r.right, glass.right);
         assert_eq!(r.bottom, glass.top - 8);
         assert!(work.covers(&r));
+    }
+
+    /// Panels, pop-ups at an icon, and a panel moved clear of the other islands: on the left edge the right edge's, mirrored.
+    #[test]
+    fn left_panels_mirror_right_ones() {
+        use super::super::preview::beside_icon;
+        let work = Rect::new(-1920, 100, -40, 1141);
+        let mirror = work.mirrored();
+        let glass = Rect::new(-1915, 112, -1853, 312);
+        let middle = Rect::new(-1915, 330, -1825, 900);
+        for scale in [1.0, 1.5] {
+            // (the second is wider and taller than the screen has room for)
+            for size in [(360.0, 401.0), (2400.0, 1600.0)] {
+                for side in [Side::Left, Side::Right] {
+                    let l = place_on_edge(glass, size, scale, side, work, DockEdge::Left);
+                    let r = place_on_edge(glass.mirrored(), size, scale, side, mirror, DockEdge::Right);
+                    assert_eq!(l.mirrored(), r);
+                    assert!(work.covers(&l) && l.left >= glass.right + px(GAP, scale), "{l:?}");
+                    let clear = clear_of_islands(l, &[middle], scale, work, DockEdge::Left);
+                    assert_eq!(clear.mirrored(), clear_of_islands(r, &[middle.mirrored()], scale, mirror, DockEdge::Right));
+                    assert!(work.covers(&clear) && clear.left >= middle.right + px(GAP, scale), "{clear:?}");
+                }
+                let l = beside_icon(500, middle.right, DockEdge::Left, size, scale, 1.0, work);
+                assert_eq!(l.mirrored(), beside_icon(500, middle.mirrored().left, DockEdge::Right, size, scale, 1.0, mirror));
+                assert!(work.covers(&l) && l.left > middle.right, "{l:?}");
+            }
+        }
     }
 
     #[test]

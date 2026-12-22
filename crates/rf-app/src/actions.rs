@@ -111,6 +111,7 @@ gpui_kit::actions!(
         InvertSelection,
         ToggleSelection,
         ToggleShelf,
+        ToggleStatusCenter,
         ToggleFullscreen,
         ToggleAlwaysOnTop,
         ToggleCompactOverlay,

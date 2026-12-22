@@ -271,6 +271,8 @@ pub struct DesktopView {
     pub(super) near: Option<Near>,
     /// Where the last right click on the empty desktop was (canvas pixels): what "New" and "Paste" from that menu mean by "here".
     pub(super) menu_at: super::menupoint::MenuPoint,
+    /// How many times Windows' classic menu was asked for: one of an earlier click runs nothing.
+    pub(super) classic_asked: u64,
     /// The last picture of each system icon, drawn while the one for its new state (the Recycle Bin filled or emptied) is on its way.
     last_virtual: HashMap<VirtualKind, Arc<RenderImage>>,
     pub(super) wheel: f32,
@@ -461,6 +463,7 @@ impl DesktopView {
             reselect: None,
             near: None,
             menu_at: super::menupoint::MenuPoint::default(),
+            classic_asked: 0,
             last_virtual: HashMap::new(),
             wheel: 0.0,
             wheel_ms: 0,
@@ -1533,11 +1536,17 @@ impl Render for DesktopView {
             .text_color(p.text);
         let root = self.bind_actions(root, cx).child(area);
         let root = if self.cover.is_some() { root } else { root.child(self.status(&p, scaled)) };
-        // A dialog of ours that this window asked for stands last over all else. The prompt
+        // A dialog of ours that this window asked for stands last over all else, beside the view and not in it: inside the
+        // view's key context its Enter, Delete and arrows were the icons' own and never reached it. The prompt
         // store and the conflict store only hold the dialog. The asking window has to draw
         // it. The main window did and the desktop did not. Its dialogs took the keyboard
         // and were never seen. A desktop move that met the same name waited the same way.
-        root.children(crate::prompt::current(window, cx)).children(crate::conflict_dialog::current(window, cx))
+        div()
+            .relative()
+            .size_full()
+            .child(root)
+            .children(crate::prompt::current(window, cx))
+            .children(crate::conflict_dialog::current(window, cx))
     }
 }
 

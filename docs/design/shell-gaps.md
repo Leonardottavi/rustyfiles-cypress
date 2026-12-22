@@ -174,7 +174,8 @@ itself and the real mask, `SendInput` and window opening were NOT run.
 | Win+M, Win+Shift+M | minimize all / undo | no | `showdesktop::Driver::minimize_all` / `undo_minimize_all` (exist) |
 | Win+Tab, Win+Ctrl+D... | task view, virtual desktops | no | our switcher (all windows); virtual desktops need Windows' undocumented interface |
 | Win+S, Win+Q | search | no | the quick search (`open_quick_search`) |
-| Win+A, Win+N, Win+B, Win+T, Win+number | control centre, notifications, tray, taskbar buttons | no | our panels and dock apps |
+| Win+T | the taskbar's buttons | yes | the keyboard goes to the Dock (`dock.md`, "The keyboard in the Dock") |
+| Win+A, Win+N, Win+B, Win+number | control centre, notifications, tray, taskbar buttons | no | our panels and dock apps |
 | Win+X | quick menu | no | the dock's app menu (new) |
 | Win+L | lock | Windows' own (winlogon), not Explorer's | - |
 | Win+Shift+S | snipping | the user: it does not work without Explorer | our own screen snip, `snip.md` (built; the overlay not yet seen on a screen) |

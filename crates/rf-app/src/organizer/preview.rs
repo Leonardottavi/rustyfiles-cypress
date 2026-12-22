@@ -135,7 +135,7 @@ fn checkbox_box(on: bool, p: &Palette) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.))
+        .rounded(theme::RADIUS_XS)
         .border_1()
         .border_color(if on { p.accent } else { p.text_tertiary })
         .when(on, |d| d.bg(p.accent))
@@ -145,6 +145,9 @@ fn checkbox_box(on: bool, p: &Palette) -> Div {
 fn button(id: &'static str, label: &'static str, primary: bool, enabled: bool, p: &Palette) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .aria_disabled(!enabled)
         .h(px(32.))
         .px_4()
         .flex()
@@ -152,12 +155,12 @@ fn button(id: &'static str, label: &'static str, primary: bool, enabled: bool, p
         .justify_center()
         .rounded(theme::RADIUS_SM)
         .text_sm()
-        .tab_index(0)
+        .when(enabled, |d| d.tab_index(0).focus_visible(p.focus_ring()))
         .when(primary, |d| d.bg(p.accent).text_color(p.accent_text).border_2().border_color(transparent_black()))
         .when(!primary, |d| d.bg(p.hover).border_1().border_color(p.border))
         .when(enabled && primary, |d| d.cursor_pointer().hover(|s| p.dialog_primary_hover(s)).active(|s| s.bg(p.dialog_colored_button(p.accent, true))))
         .when(enabled && !primary, |d| d.cursor_pointer().hover(|s| s.bg(p.dialog_button_hover())).active(|s| s.bg(p.dialog_button_pressed())))
-        .when(!enabled, |d| d.opacity(0.45))
+        .when(!enabled, |d| d.opacity(theme::DISABLED))
         .child(label)
 }
 
@@ -226,6 +229,8 @@ impl Render for PreviewView {
             .child(
                 div()
                     .id("pv-close")
+                    .role(Role::Button)
+                    .aria_label(t!("Kapat"))
                     .size(px(28.))
                     .flex()
                     .items_center()
@@ -234,6 +239,7 @@ impl Render for PreviewView {
                     .cursor_pointer()
                     .hover(|s| s.bg(p.hover))
                     .tab_index(0)
+                    .focus_visible(p.focus_ring())
                     .child(Icon::new(L::X).size(px(14.)))
                     .on_click(cx.listener(|_, _, window, cx| super::close(window, cx))),
             );
@@ -387,6 +393,8 @@ impl Render for PreviewView {
                 d.child(
                     div()
                         .id("pv-all")
+                        .role(Role::Button)
+                        .aria_label(if all_on { t!("Hiçbirini seçme") } else { t!("Tümünü seç") })
                         .px_2()
                         .py_1()
                         .rounded(theme::RADIUS_SM)
@@ -395,6 +403,7 @@ impl Render for PreviewView {
                         .cursor_pointer()
                         .hover(|s| s.bg(p.hover))
                         .tab_index(0)
+                        .focus_visible(p.focus_ring())
                         .child(if all_on { t!("Hiçbirini seçme") } else { t!("Tümünü seç") })
                         .on_click(cx.listener(move |this, _, _, cx| this.set_all(!all_on, cx))),
                 )
@@ -411,7 +420,9 @@ impl Render for PreviewView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(hsla(0., 0., 0., 0.35))
+            .bg(theme::SCRIM_MODAL)
+            // (the pointer over the dialog is not over the folder behind it)
+            .occlude()
             .track_focus(&self.focus)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.on_key(ev, window, cx)))
@@ -421,18 +432,14 @@ impl Render for PreviewView {
                     .max_w(relative(0.95))
                     .h(px(560.))
                     .max_h(relative(0.9))
-                    .rounded(theme::RADIUS)
-                    .bg(p.card_bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .shadow_lg()
+                    .map(|d| p.float_card(d))
                     .overflow_hidden()
                     .text_color(p.text)
                     .child(header)
                     .child(body)
                     .children(notes_box)
                     .child(footer)
-                    .with_animation("organizer-preview-in", Animation::new(std::time::Duration::from_millis(160)).with_easing(ease_out_quint()), |el, t| el.opacity(t).mt(px(10. * (1. - t)))),
+                    .map(|card| theme::arrive(card, "organizer-preview-in", true)),
             )
     }
 }

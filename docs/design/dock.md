@@ -1306,6 +1306,24 @@ icon is let go or put back away from the dock, the dock is told that the pointer
 pointer is captured), so the bell does not stay grown. The right button that puts an icon back does not also open a menu or Task Manager
 when it comes up (`reorder::RightGuard`).
 
+## The keyboard in the Dock
+
+Win+T, Windows' own chord for its taskbar, puts the keyboard in the Dock on the pointer's monitor (`keys.rs`, SPEC-0004; the chord is
+taken when Win+1..9 are, see `shell-keys.md`). A ring in the accent colour marks the item; Win+T again goes on to the next one.
+
+* **The walk.** The items of the three islands in the order they are drawn, beginning at the first app: Left and Right on a bottom Dock, Up
+  and Down on a side one; Tab, Shift+Tab, Home and End at every edge; the ends join. The ring is on an item by its identity, so an item that
+  comes or goes moves the ring along. The arrows across the edge do nothing.
+* **Enter, Space, the Menu key, Shift+F10.** The walk ends, the key's release is waited for (its repeats and its release would reach the
+  user's program), the keyboard goes back to the window that had it, and then the item's click or menu runs. So every panel and menu
+  remembers the user's program, and the input-language buttons act on it. An app in front is raised, never minimised. A menu asked for by key
+  stands at its item (`island_menu::MenuRequest::by_key`). After it closes the keyboard is in the program, not in the Dock.
+* **Escape** gives the keyboard back. The walk also ends, and gives nothing back, when another window comes in front or for a full-screen
+  program. If Windows refuses the foreground it ends after 1.2 s. It does not begin over a full-screen program or while a panel or menu is open.
+* **The window.** The island with the ring takes the foreground (`take_keyboard`), and nothing else ever activates an island. An auto-hidden
+  Dock comes up for the walk and stays. Every item has a role and a name, and the one with the ring is reported as focused.
+* **Not run on a real window yet:** the foreground hand-over, the ring's look and a screen reader.
+
 ## The tray strip and its overflow panel (shell plan increment D3)
 
 The other programs' notification icons in the right island: a row of small pictures to the LEFT of the island's own symbols, a chevron
@@ -1342,17 +1360,10 @@ Cost with the host off: one small global, an order-file read that finds no file,
   chevron or the open panel: hidden (moved into the overflow). From the panel onto a gap of the strip: shown again. Anywhere else, or on
   the panel again for an icon that came from there: nothing happens. There is no picture of the icon following the pointer (the dragged
   icon is dimmed where it was).
-* **Keyboard.** The islands are never activated, so the keys reach the strip only after `dock::focus_tray_strip(cx)` took the foreground
-  for the island's window (`SetForegroundWindow` only: unlike the panels it does not touch the window's topmost state). Then: Left,
-  Right, Home, End and Tab move a ring over the icons and the chevron, Enter or Space is a left click, the context-menu key or Shift+F10
-  a right click (the click carries the icon's top left corner as its place), Tab past either end and Escape leave. The ring is on an icon by its key, so an icon
-  that comes or goes under it moves the ring along and Enter always reaches the icon the ring shows. The keyboard goes back to the
-  window that had it: at once after Escape or Tab; after a click 400 ms later, and only if the program did not take the foreground
-  itself (an icon that does its work in the background); and Enter on the chevron opens the overflow panel with that window handed over
-  as the one to go back to, so Escape in the panel gives the keyboard back to the user's program and not to the island. If Windows refuses the foreground the strip gives the keyboard up after 1.2 s. **Nothing calls
-  `focus_tray_strip` by itself:** a key is wired to it at the merge. The overflow panel IS activated like the other panels and has its
-  own keys: the arrows walk the cells (down into a shorter last row lands on its last cell), Tab and Shift+Tab walk on and wrap, Enter,
-  Space, the context-menu key and Shift+F10 as above, Escape closes.
+* **Keyboard.** The strip's icons and its chevron are items of the walk in "The keyboard in the Dock" below: Enter is a left click and the
+  Menu key a right click (the click carries the icon's top left corner as its place), either opens the overflow panel on the chevron.
+  The overflow panel IS activated like the other panels and has its own keys: the arrows walk the cells (down into a shorter last row
+  lands on its last cell), Tab and Shift+Tab walk on and wrap, Enter, Space, the context-menu key and Shift+F10 as above, Escape closes.
 * **The overflow panel** (`tray_overflow.rs`, its slot `tray_panel.rs` is a child module of `panel.rs`): up to six columns of 40 px cells
   with 20 px pictures, lined up with the island's right edge like the calendar and the bell's panel (not above the chevron), made when
   first opened like the other panels, a tip after 400 ms, a click puts it away after the click was delivered (on every path, also when
@@ -1372,7 +1383,7 @@ Six invented icons (coloured 16 px squares): "Posta" (a GUID; a left click or En
 colour: the way an update from the host reaches the strip), "Bulut eşitleme", "Ses karıştırıcı", "VPN" (a GUID; a tip of two lines),
 "Güncelleme" and one with no tip (a GUID; no tooltip). Three are known by a GUID and three by a program and an id. Clicks are logged
 (`tray fake: click #n Kind on icon k at (x, y)`), nothing else. `RUSTYFILES_TRAY_FAKE_FOCUS_MS=<n>` moves the keyboard to the strip `n` ms
-after the dock started, so that the keyboard can be tried before a key is wired to do it. Use a test config folder
+after the dock started. Use a test config folder
 (`RUSTYFILES_CONFIG_DIR`): reordering writes `tray-order.json` there.
 
 `cargo run -p rf-win --example tray_strip_probe --offline -- <icons> <work width> <scale> <hidden>` prints where the cells, the chevron,

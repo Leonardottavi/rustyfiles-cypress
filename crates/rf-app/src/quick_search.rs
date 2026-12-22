@@ -1985,7 +1985,7 @@ impl Render for QuickSearch {
         if !crate::settings::materials_available() || theme::cleartype_solid() || theme::black_popups() {
             tint.a = 1.;
         }
-        let fill = self.glass.as_ref().map_or(tint, |g| crate::glass_watch::panel_fill(p.dark, g.fallback()));
+        let fill = self.glass.as_ref().map_or(tint, |g| g.fill(&p));
         v_flex()
             .size_full()
             .bg(fill)

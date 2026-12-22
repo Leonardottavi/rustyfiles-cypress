@@ -158,11 +158,13 @@ fn open_now(req: MenuRequest, started: Instant, cx: &mut App) {
         return;
     };
     let dark = req.glass.borrow().dark();
-    let vertical = host::vertical(cx);
+    let edge = host::dock_edge(cx);
     let anchor_x = req.anchor_x.round() as i32;
     let serial = {
         let was_open = cx.try_global::<MenuHost>().is_some_and(|h| h.open);
+        // (an island is no window to give the keyboard back to: it is in front only while the keyboard walks the dock)
         let front = rf_win::dock::foreground_root();
+        let front = if host::is_island_window(front, cx) { 0 } else { front };
         let p = host_g(cx);
         p.serial += 1;
         // (a menu that is already open keeps the window that had the keyboard before it; one still easing out has the menu itself in
@@ -174,7 +176,7 @@ fn open_now(req: MenuRequest, started: Instant, cx: &mut App) {
         p.opened_at = Some(Instant::now());
         p.been_front = false;
         p.mouse_was_down = geo::any_button_down();
-        p.basis = Some(Basis { scale, work, glass_top: if vertical { glass.left } else { glass.top } });
+        p.basis = Some(Basis { scale, work, glass_top: rf_win::dock::layout::inner_side(glass, edge) });
         p.anchor_x = anchor_x;
         p.serial
     };
@@ -187,7 +189,7 @@ fn open_now(req: MenuRequest, started: Instant, cx: &mut App) {
             (model::WIDTH, v.height())
         })
         .unwrap_or((model::WIDTH, 160.0));
-    let rect = if vertical { place::beside_icon(anchor_x, glass.left, size, scale, host::size_on(host::active(cx), cx), work) } else { place::above_icon(anchor_x, glass.top, size, scale, host::size_on(host::active(cx), cx), work) };
+    let rect = if edge.is_vertical() { place::beside_icon(anchor_x, rf_win::dock::layout::inner_side(glass, edge), edge, size, scale, host::size_on(host::active(cx), cx), work) } else { place::above_icon(anchor_x, glass.top, size, scale, host::size_on(host::active(cx), cx), work) };
     host_g(cx).rect = rect;
     // show, bring to the front, then glass (in this order: the engine attaches to a window that is on the screen)
     cx.spawn(async move |cx| {
@@ -246,7 +248,7 @@ fn sections_arrived(serial: u64, sections: Vec<Section>, cx: &mut App) {
     }) else {
         return;
     };
-    let rect = if host::vertical(cx) { place::beside_icon(anchor_x, basis.glass_top, (model::WIDTH, height), basis.scale, host::size_on(host::active(cx), cx), basis.work) } else { place::above_icon(anchor_x, basis.glass_top, (model::WIDTH, height), basis.scale, host::size_on(host::active(cx), cx), basis.work) };
+    let rect = if host::vertical(cx) { place::beside_icon(anchor_x, basis.glass_top, host::dock_edge(cx), (model::WIDTH, height), basis.scale, host::size_on(host::active(cx), cx), basis.work) } else { place::above_icon(anchor_x, basis.glass_top, (model::WIDTH, height), basis.scale, host::size_on(host::active(cx), cx), basis.work) };
     if cx.global::<MenuHost>().rect == rect {
         return;
     }
@@ -284,7 +286,7 @@ fn watch_once(serial: u64, cx: &mut App) -> bool {
         close(CloseCause::FullScreen, cx);
         return false;
     }
-    let now = popup_win::anchor_basis(cx).map(|(scale, work, glass)| Basis { scale, work, glass_top: if host::vertical(cx) { glass.left } else { glass.top } });
+    let now = popup_win::anchor_basis(cx).map(|(scale, work, glass)| Basis { scale, work, glass_top: rf_win::dock::layout::inner_side(glass, host::dock_edge(cx)) });
     if then.is_some_and(|t| basis_changed(&t, now)) {
         close(CloseCause::LayoutChanged, cx);
         return false;

@@ -82,6 +82,8 @@ fn commands() -> Vec<Cmd> {
         cmd!("Simgeleri büyüt", "Ctrl+=", L::ZoomIn, ZoomIn),
         cmd!("Rafa ekle", "Ctrl+Shift+S", L::Inbox, AddToShelf),
         cmd!("Rafı göster/gizle", "", L::Inbox, ToggleShelf),
+        // (the way to its buttons without a pointer)
+        cmd!("Durum Merkezi", "", L::ListChecks, ToggleStatusCenter),
         cmd!("Tam ekran", "F11", L::Maximize, ToggleFullscreen),
         cmd!("Her zaman üstte", "", L::Pin, ToggleAlwaysOnTop),
         cmd!("Kompakt görünüm", "", L::PictureInPicture2, ToggleCompactOverlay),
@@ -461,7 +463,7 @@ impl Render for CommandPalette {
             .top_0()
             .left_0()
             .size_full()
-            .bg(hsla(0., 0., 0., 0.25))
+            .bg(theme::SCRIM_LIGHT)
             // (the wheel over the palette is the palette's: at the end of its list it went on to the folder behind)
             .occlude()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(PaletteEvent::Dismiss)))
@@ -475,11 +477,7 @@ impl Render for CommandPalette {
                     .w(px(580.))
                     .p_2()
                     .gap_2()
-                    .rounded(theme::RADIUS)
-                    .bg(p.card_bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .shadow_lg()
+                    .map(|d| p.float_card(d))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                         let n = this.rows();
@@ -532,7 +530,8 @@ impl Render for CommandPalette {
                             PaletteMode::Tabs => crate::t!("Eşleşen sekme yok"),
                         };
                         d.child(div().p_3().text_sm().text_color(p.text_secondary).child(none))
-                    }),
+                    })
+                    .map(|card| theme::arrive(card, "palette-in", true)),
             )
     }
 }

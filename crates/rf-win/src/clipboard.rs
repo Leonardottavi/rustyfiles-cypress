@@ -116,14 +116,14 @@ pub fn set_files(owner: HWND, paths: &[PathBuf], kind: Transfer) -> anyhow::Resu
 }
 
 /// The "Shell IDList Array" (CIDA) of `paths`: the folder they share as an absolute item id list, then each item's own id.
-/// `None` when they do not share a folder or one of them cannot be named to the shell.
+/// `None` when they do not share a folder or one of them cannot be named to the shell (or would be named as another item).
 fn shell_id_list(paths: &[PathBuf]) -> Option<Vec<u8>> {
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{ILClone, ILFindLastID, ILFree, ILGetSize, ILRemoveLastID, SHParseDisplayName};
     use windows::core::PCWSTR;
 
     let parent = paths.first()?.parent()?.to_path_buf();
-    if paths.iter().any(|p| p.parent() != Some(parent.as_path())) {
+    if paths.iter().any(|p| p.parent() != Some(parent.as_path()) || crate::wide::reads_as_another(p)) {
         return None;
     }
     unsafe fn bytes_of(pidl: *const ITEMIDLIST) -> Vec<u8> {

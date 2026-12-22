@@ -18,7 +18,7 @@
 //!
 //! Everything here is pure; the real calls are in `system.rs` behind [`AppBarCalls`], and the tests use a fake that models Explorer.
 
-use super::layout::{DockEdge, Rect, edge_axes};
+use super::layout::{DockEdge, Rect, edge_axes, from_edge_axes};
 
 /// How many times in a row `ABM_SETPOS` is sent again for a band that was granted unchanged but is not in the work area.
 pub const MAX_REASSERT: u8 = 3;
@@ -162,7 +162,7 @@ impl Band {
         // then the band is cut to its thickness at the bottom of what is left
         let mut logical = edge_axes(api.query(monitor), edge);
         logical.top = logical.bottom - thickness;
-        let rc = edge_axes(logical, edge);
+        let rc = from_edge_axes(logical, edge);
         if self.granted != Some(rc) {
             self.reasserts = 0;
         } else if in_effect(logical, edge_axes(work, edge)) {
@@ -266,6 +266,30 @@ mod tests {
         assert_eq!(band.apply_on(&mut bar, Some(BAND), Some((monitor, work)), DockEdge::Right), Applied::Unchanged);
         assert_eq!(band.apply_on(&mut bar, None, None, DockEdge::Bottom), Applied::Released);
         assert!(!band.registered());
+    }
+
+    #[test]
+    fn the_left_edge_reservation_uses_screen_coordinates() {
+        struct LeftBar(Fake);
+
+        impl AppBarCalls for LeftBar {
+            fn register(&mut self) -> bool { self.0.register() }
+            fn query(&mut self, rc: Rect) -> Rect {
+                // Explorer's own taskbar holds the left edge
+                Rect { left: rc.left + TASKBAR, ..rc }
+            }
+            fn set_pos(&mut self, rc: Rect) { self.0.work.left = rc.right; }
+            fn remove(&mut self) { self.0.remove(); }
+        }
+
+        let mut band = Band::new();
+        let mut bar = LeftBar(Fake::new());
+        bar.0.work = Rect { left: MON.left + TASKBAR, ..MON };
+        let work = bar.0.work;
+        let expected = Rect::new(TASKBAR, MON.top, TASKBAR + BAND, MON.bottom);
+        assert_eq!(band.apply_on(&mut bar, Some(BAND), Some((MON, work)), DockEdge::Left), Applied::Set(expected));
+        let work = bar.0.work;
+        assert_eq!(band.apply_on(&mut bar, Some(BAND), Some((MON, work)), DockEdge::Left), Applied::Unchanged);
     }
 
     /// One apply with the work area as it is now.

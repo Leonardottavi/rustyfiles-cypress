@@ -21,14 +21,8 @@
 //! icon is dropped on a gap of the strip (reorder), on the chevron or the open overflow panel (hide), or nowhere (nothing happens).
 //! While it is held nothing else runs, and when nothing is pressed nothing runs at all.
 //!
-//! THE KEYBOARD. The islands are never activated, so keys reach the strip only after `focus_strip`: it takes the foreground for the
-//! island's window (`rf_win::dock::tray_strip::take_keyboard`), which then gets the keys. The arrows, Home and End move a ring over the
-//! icons and the chevron, Enter or Space is a left click, the context-menu key or Shift+F10 a right click, Tab and Escape leave. The
-//! keyboard goes back to the window that had it (after Escape or Tab at once; after a click once the program has had 400 ms to take the
-//! foreground itself, and only if nobody has; the overflow panel opened from here is told which window that was, so its Escape gives the
-//! keyboard back to the user's program and not to the island). The ring is on an icon by its KEY, not by its place: an icon that comes or
-//! goes under it moves the ring along, and a click goes to the icon the ring is on. NOTHING CALLS `focus_strip` ON ITS OWN: the lead wires a key to it at the merge (the fake
-//! source can call it once after a delay, `RUSTYFILES_TRAY_FAKE_FOCUS_MS`).
+//! THE KEYBOARD walks the strip as a part of the dock (`keys.rs`): the icons and the chevron are items of that walk, Enter is a left
+//! click and the Menu key a right click on the icon the ring is on ([`click_by_key`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -36,7 +30,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures::StreamExt;
 use gpui_kit::assets::IconName as L;
@@ -46,21 +40,18 @@ use gpui_kit::*;
 use rf_win::dock::layout::{Rect, px as device_px};
 use rf_win::dock::panel::{self as geo, CloseCause};
 use rf_win::dock::tray_order::{self, Arrangement, Dest, Loaded, StableId, TrayOrder};
-use rf_win::dock::tray_strip::{self as ts, ClickKind, DropTarget, Geometry, Layout, PointerButton, Press, Step, StripOutcome};
+use rf_win::dock::tray_strip::{self as ts, ClickKind, DropTarget, Geometry, Layout, PointerButton, Press, Step};
 use rf_win::dock::tray_tip as rules;
 
 use super::host::{self, Kind};
+use super::keys::Stop;
 use super::look::{Env, Palette};
 use super::right::RightIsland;
 use super::tray_source::{self, IconKey, TrayClick, TrayIcon, TraySnapshot};
+use crate::t;
 
 /// How often a held button on an icon looks at the pointer.
 const POLL_EVERY: Duration = Duration::from_millis(16);
-/// How often the island with the keyboard in it looks at the foreground.
-const KEY_WATCH_EVERY: Duration = Duration::from_millis(100);
-/// How long after a click from the keyboard the program has to take the foreground; if the island still has it then, the window that
-/// had the keyboard before gets it back.
-const CLICK_SETTLE: Duration = Duration::from_millis(400);
 /// The key the chevron's tooltip is told apart by.
 const CHEVRON_KEY: IconKey = u64::MAX;
 
@@ -88,17 +79,6 @@ struct PressState {
 struct Drag {
     key: IconKey,
     target: DropTarget,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Keyboard {
-    cursor: usize,
-    /// The icon the ring is on (`None`: the chevron). The ring follows this key when the icons move; `cursor` is where that is now.
-    on: Option<IconKey>,
-    /// The window that had the keyboard before (0: none, or the island itself).
-    previous: isize,
-    opened_at: Instant,
-    been_front: bool,
 }
 
 /// Whether the order file has been read.
@@ -137,9 +117,7 @@ pub struct TrayState {
     hover: Option<Source>,
     press: Option<PressState>,
     drag: Option<Drag>,
-    kb: Option<Keyboard>,
     poll: Option<Task<()>>,
-    kb_watch: Option<Task<()>>,
     _sub: Option<tray_source::Subscription>,
 }
 
@@ -176,26 +154,6 @@ impl TrayState {
         }
     }
 
-    /// The key of the icon at stop `stop` of the keyboard walk (`None`: the chevron).
-    fn key_at_stop(&self, stop: usize) -> Option<IconKey> {
-        self.lay.visible.get(stop).and_then(|&i| self.icons().get(i)).map(|i| i.key)
-    }
-
-    /// The keyboard's ring stays on its icon when the icons move; when its icon is gone it stays at the nearest stop.
-    fn follow_ring(&mut self) {
-        let Some(mut k) = self.kb else { return };
-        let n = self.lay.visible.len();
-        let stops = ts::stops(n, self.lay.chevron);
-        let following = k.on.and_then(|key| self.lay.visible.iter().position(|&i| self.icons().get(i).is_some_and(|ic| ic.key == key)));
-        k.cursor = match (k.on, following) {
-            (_, Some(j)) => j,
-            (None, None) => n.min(stops.saturating_sub(1)),
-            (Some(_), None) => k.cursor.min(stops.saturating_sub(1)),
-        };
-        k.on = self.key_at_stop(k.cursor);
-        self.kb = Some(k);
-    }
-
     /// A new snapshot (`None`: the host is off) for a monitor whose work area is `work_width` logical px wide. Returns the pictures that
     /// are not used any more: GPUI keeps an uploaded picture in each window's sprite atlas until it is told to drop it, so the caller must
     /// hand them to `drop_image` (see `retire`).
@@ -227,9 +185,7 @@ impl TrayState {
         {
             self.drag = None;
         }
-        self.follow_ring();
         if self.snap.is_none() {
-            self.kb = None;
             self.hover = None;
             // a host that comes back must be told where the icons are again, even when they come back where they were
             SENT.with(|s| s.borrow_mut().forget());
@@ -242,7 +198,6 @@ impl TrayState {
         let changed = self.order.reorder(&self.ids, icon, dest, at);
         if changed {
             self.rearrange();
-            self.follow_ring();
         }
         changed
     }
@@ -306,9 +261,7 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
         hover: None,
         press: None,
         drag: None,
-        kb: None,
         poll: None,
-        kb_watch: None,
         _sub: sub,
     });
     // the island draws again whenever the state changes
@@ -330,7 +283,7 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
         cx.spawn(async move |cx| {
             cx.background_executor().timer(Duration::from_millis(ms)).await;
             cx.update(|cx| {
-                focus_strip(cx);
+                super::keys::focus_tray(cx);
             });
         })
         .detach();
@@ -525,11 +478,11 @@ fn source_rect(src: Source, cx: &App) -> Option<Rect> {
     let st = cx.try_global::<TrayState>()?;
     let (glass, unit) = glass_and_unit(cx)?;
     let edge = host::dock_edge(cx);
-    let axes = |r| rf_win::dock::layout::edge_axes(r, edge);
-    let glass = axes(glass);
+    let screen = |r| rf_win::dock::layout::from_edge_axes(r, edge);
+    let glass = rf_win::dock::layout::edge_axes(glass, edge);
     match src {
-        Source::Strip(j) => (j < st.lay.visible.len()).then(|| axes(ts::cell_rect(glass, unit, j))),
-        Source::Chevron => st.lay.chevron.then(|| axes(ts::chevron_rect(glass, unit, st.lay.visible.len()))),
+        Source::Strip(j) => (j < st.lay.visible.len()).then(|| screen(ts::cell_rect(glass, unit, j))),
+        Source::Chevron => st.lay.chevron.then(|| screen(ts::chevron_rect(glass, unit, st.lay.visible.len()))),
         Source::Overflow(k) => {
             // the overflow panel is a window of its own: its cells are in the monitor's scale, not the dock's size
             let scale = host::home_work(cx)?.0;
@@ -584,13 +537,13 @@ pub fn report_rects(cx: &App) {
     let Some(snap) = &st.snap else { return };
     let Some((glass, unit)) = glass_and_unit(cx) else { return };
     let edge = host::dock_edge(cx);
-    let axes = |r| rf_win::dock::layout::edge_axes(r, edge);
-    let glass = axes(glass);
+    let screen = |r| rf_win::dock::layout::from_edge_axes(r, edge);
+    let glass = rf_win::dock::layout::edge_axes(glass, edge);
     let mut rects: Vec<(IconKey, Rect)> = Vec::with_capacity(snap.icons.len());
     for (j, &i) in st.lay.visible.iter().enumerate() {
-        rects.push((snap.icons[i].key, axes(ts::cell_rect(glass, unit, j))));
+        rects.push((snap.icons[i].key, screen(ts::cell_rect(glass, unit, j))));
     }
-    let chevron = axes(ts::chevron_rect(glass, unit, st.lay.visible.len()));
+    let chevron = screen(ts::chevron_rect(glass, unit, st.lay.visible.len()));
     for (k, &i) in st.lay.overflow.iter().enumerate() {
         let r = if overflow_rect(cx).is_some() { source_rect(Source::Overflow(k), cx).unwrap_or(chevron) } else { chevron };
         rects.push((snap.icons[i].key, r));
@@ -667,58 +620,59 @@ pub fn strip_element(pal: Palette, cx: &App) -> Option<AnyElement> {
     report_rects(cx);
     // every length below is a dock unit (the default size's logical px) times the side islands' size factor
     let k = host::side_size_on(host::MonId::HOME, cx);
-    let ring = accent(cx);
-    let (hover_bg, drop_bg) = (pal.hover_fill().hsla(), with_alpha(ring, 0.35));
+    let on = super::keys::here(host::MonId::HOME, cx);
+    let mark = accent(cx);
+    let (hover_bg, drop_bg) = (pal.hover_fill().hsla(), with_alpha(mark, 0.35));
     // the cell a button is held on (until it turns into a drag, which has its own look): the press plate
     let press_bg = pal.press_plate().hsla();
     let pressed = st.press.as_ref().filter(|p| !p.press.dragging).map(|p| p.source);
     let n = st.lay.visible.len();
     let dragging = st.drag.as_ref().map(|d| d.key);
     let target = st.drag.as_ref().map(|d| d.target);
-    let vertical = host::vertical(cx);
+    let edge = host::dock_edge(cx);
+    let vertical = edge.is_vertical();
     let shadow = super::icon_shadow::opacity(pal, cx);
     let mut row = div().id("tray-strip").relative().flex_shrink_0().when(!vertical, |d| d.w(px(st.lay.block_width() * k)).h(px(ts::strip_h() * k))).when(vertical, |d| d.h(px(st.lay.block_width() * k)).w(px(ts::strip_h() * k)));
     for (j, &i) in st.lay.visible.iter().enumerate() {
         let key = st.icons()[i].key;
         let hot = dragging.is_none() && st.hover == Some(Source::Strip(j));
-        let on_cursor = st.kb.as_ref().is_some_and(|k| k.cursor == j);
         let [bx, by, bw, bh] = ts::cell_box(j);
         let cell = div()
             .id(("tray-cell", j))
             .absolute()
             .when(!vertical, |d| d.left(px(bx * k)).top(px(by * k)).w(px(bw * k)).h(px(bh * k)))
-            .when(vertical, |d| d.top(px(bx * k)).left(px(by * k)).h(px(bw * k)).w(px(bh * k)))
+            .when(vertical, |d| host::inner(d.top(px(bx * k)), edge, px(by * k)).h(px(bw * k)).w(px(bh * k)))
             .flex()
             .items_center()
             .justify_center()
             .rounded(px(6. * k))
-            .border_2()
-            .border_color(if on_cursor { ring } else { transparent_black() })
             .cursor_pointer()
             .when(hot, |d| d.bg(hover_bg))
             .when(pressed == Some(Source::Strip(j)), |d| d.bg(press_bg))
             .when(dragging == Some(key), |d| d.opacity(0.35))
             .child(picture_of(st, i, ts::ICON * k, host::monitor_work(cx).map_or(1.0, |(s, _)| s), pal, shadow));
+        let name = rules::clean(&st.icons()[i].tip);
+        let name = if name.is_empty() { t!("Simge").to_string() } else { name };
+        let cell = super::keys::item(cell, name, on == Some(Stop::Tray(key)), px(6. * k), cx);
         row = row.child(wire(cell, Source::Strip(j)));
     }
     // where a dragged icon would land
     // (an icon from the overflow panel over the rest of the island goes to the strip's end: the mark says so there)
     let from_panel = dragging.and_then(|key| st.index_of(key)).is_some_and(|i| st.lay.overflow.contains(&i));
-    let mark = match target {
+    let landing = match target {
         Some(DropTarget::Strip(at)) => Some(at),
         Some(DropTarget::Island) if from_panel => Some(n),
         _ => None,
     };
-    if let Some(drop_at) = mark {
+    if let Some(drop_at) = landing {
         // (at the cell it goes before; after the last cell, at that cell's right edge)
         let [bx, by, bw, bh] = if drop_at < n { ts::cell_box(drop_at) } else { n.checked_sub(1).map(ts::cell_box).map_or([0.0, 0.0, 0.0, ts::CELL], |b| [b[0] + b[2], b[1], 0.0, b[3]]) };
         let _ = bw;
-        row = row.child(div().absolute().when(!vertical, |d| d.left(px(bx * k - 1.0)).top(px((by + 2.) * k)).w(px(2.)).h(px((bh - 4.) * k))).when(vertical, |d| d.top(px(bx * k - 1.0)).left(px((by + 2.) * k)).h(px(2.)).w(px((bh - 4.) * k))).rounded_full().bg(ring));
+        row = row.child(div().absolute().when(!vertical, |d| d.left(px(bx * k - 1.0)).top(px((by + 2.) * k)).w(px(2.)).h(px((bh - 4.) * k))).when(vertical, |d| host::inner(d.top(px(bx * k - 1.0)), edge, px((by + 2.) * k)).h(px(2.)).w(px((bh - 4.) * k))).rounded_full().bg(mark));
     }
     // (the chevron stands only while the overflow panel holds something: with every icon on the strip there is nothing behind it)
     if st.lay.chevron {
         let chevron_hot = (dragging.is_none() && st.hover == Some(Source::Chevron)) || target == Some(DropTarget::Chevron);
-        let chevron_cursor = st.kb.as_ref().is_some_and(|k| k.cursor == n);
         let chevron = div()
             .id("tray-chevron")
             .absolute()
@@ -728,12 +682,11 @@ pub fn strip_element(pal: Palette, cx: &App) -> Option<AnyElement> {
             .items_center()
             .justify_center()
             .rounded(px(6. * k))
-            .border_2()
-            .border_color(if chevron_cursor { ring } else { transparent_black() })
             .cursor_pointer()
             .when(chevron_hot, |d| d.bg(if target == Some(DropTarget::Chevron) { drop_bg } else { hover_bg }))
             .when(pressed == Some(Source::Chevron), |d| d.bg(press_bg))
             .child(Icon::new(L::ChevronUp).size(px(14. * k)).text_color(pal.text_secondary().hsla()));
+        let chevron = super::keys::item(chevron, t!("Gizli simgeleri göster"), on == Some(Stop::Chevron), px(6. * k), cx);
         row = row.child(wire(chevron, Source::Chevron));
     }
     Some(
@@ -1018,10 +971,10 @@ fn end_press(cx: &mut App) {
     sync_tip_block(cx);
 }
 
-/// Tips stay shut while an icon is dragged or the keyboard is in the strip (a tip opened by the pointer would hang over the ring and over
+/// Tips stay shut while an icon is dragged or the keyboard is in the dock (a tip opened by the pointer would hang over the ring and over
 /// a menu the keyboard opened). Called whenever either changes.
-fn sync_tip_block(cx: &mut App) {
-    let on = cx.try_global::<TrayState>().is_some_and(|s| s.drag.is_some() || s.kb.is_some());
+pub(super) fn sync_tip_block(cx: &mut App) {
+    let on = super::keys::is_on(cx) || cx.try_global::<TrayState>().is_some_and(|s| s.drag.is_some());
     super::tray_tip::block(on, cx);
 }
 
@@ -1029,11 +982,11 @@ fn drop_target_at(cursor: (i32, i32), cx: &App) -> Option<DropTarget> {
     let st = cx.try_global::<TrayState>()?;
     let (glass, unit) = glass_and_unit(cx)?;
     let edge = host::dock_edge(cx);
-    if edge == rf_win::dock::layout::DockEdge::Right {
+    if edge.is_vertical() {
         if overflow_rect(cx).is_some_and(|r| r.contains(cursor.0, cursor.1)) {
             return Some(ts::drop_target(&Geometry { glass: Rect::new(0, 0, 0, 0), scale: unit, visible: st.lay.visible.len(), chevron: false, overflow: overflow_rect(cx) }, cursor));
         }
-        return Some(ts::drop_target(&Geometry { glass: rf_win::dock::layout::edge_axes(glass, edge), scale: unit, visible: st.lay.visible.len(), chevron: st.lay.chevron, overflow: None }, (cursor.1, cursor.0)));
+        return Some(ts::drop_target(&Geometry { glass: rf_win::dock::layout::edge_axes(glass, edge), scale: unit, visible: st.lay.visible.len(), chevron: st.lay.chevron, overflow: None }, rf_win::dock::layout::edge_point(cursor, edge)));
     }
     Some(ts::drop_target(&Geometry { glass, scale: unit, visible: st.lay.visible.len(), chevron: st.lay.chevron, overflow: overflow_rect(cx) }, cursor))
 }
@@ -1117,140 +1070,20 @@ fn save_order(cx: &mut App) {
 
 // ---------------------------------------------------------------- the keyboard
 
-/// Moves the keyboard into the strip: the island's window takes the foreground and the ring is on the first icon. False: it cannot (no
-/// icons, a full-screen program in front, the keyboard is in the strip already). Nothing calls this by itself.
-pub fn focus_strip(cx: &mut App) -> bool {
-    let Some(st) = cx.try_global::<TrayState>() else { return false };
-    if (st.lay.visible.is_empty() && !st.lay.chevron) || st.kb.is_some() || host::is_fullscreen(cx) {
-        return false;
-    }
-    let Some((handle, hwnd)) = host::home_island_window(Kind::Right, cx) else { return false };
-    let Some(right) = st.right.upgrade() else { return false };
-    // (the island has a focus handle once it has drawn a strip; before that there are no keys to give it)
-    let Some(focus) = right.read(cx).focus_handle() else { return false };
-    let previous = rf_win::dock::foreground_root();
-    let first = st.key_at_stop(0);
-    cx.update_global::<TrayState, _>(|s, _| {
-        s.kb = Some(Keyboard { cursor: 0, on: first, previous: if previous == hwnd { 0 } else { previous }, opened_at: Instant::now(), been_front: false });
-    });
-    sync_tip_block(cx);
-    // (taking the foreground sends the window messages that the toolkit answers by updating the app: from a task, not from here)
-    cx.spawn(async move |cx| {
-        let got = ts::take_keyboard(hwnd);
-        cx.update(|cx| {
-            if got {
-                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-            }
-            log::info!("tray: the keyboard is in the strip ({})", if got { "the island has the foreground" } else { "Windows refused the foreground; it is given up after a moment" });
-            let task = cx.spawn(async move |cx| {
-                loop {
-                    cx.background_executor().timer(KEY_WATCH_EVERY).await;
-                    if !cx.update(|cx| key_look(hwnd, cx)) {
-                        break;
-                    }
-                }
-            });
-            if let Some(s) = cx.try_global::<TrayState>().filter(|s| s.kb.is_some()) {
-                let _ = s;
-                cx.global_mut::<TrayState>().kb_watch = Some(task);
-            }
-        });
-    })
-    .detach();
-    true
+/// The strip's items for the keyboard walk, in the order they are drawn: the icons, then the chevron.
+pub fn key_stops(cx: &App) -> Vec<Stop> {
+    let Some(st) = cx.try_global::<TrayState>() else { return Vec::new() };
+    let icons = st.lay.visible.iter().filter_map(|&i| st.icons().get(i)).map(|i| Stop::Tray(i.key));
+    icons.chain(st.lay.chevron.then_some(Stop::Chevron)).collect()
 }
 
-/// One look of the island with the keyboard in it at the foreground. False when the keyboard has left the strip.
-fn key_look(hwnd: isize, cx: &mut App) -> bool {
-    let Some(st) = cx.try_global::<TrayState>() else { return false };
-    let Some(kb) = st.kb else { return false };
-    let fg = rf_win::dock::foreground_root();
-    let front = fg == hwnd;
-    if front && !kb.been_front {
-        cx.global_mut::<TrayState>().kb = Some(Keyboard { been_front: true, ..kb });
-    }
-    if geo::lost_foreground(hwnd, fg, kb.been_front || front, kb.opened_at.elapsed().as_millis() as u64) || host::is_fullscreen(cx) {
-        leave_keyboard(GiveBack::No, cx);
-        return false;
-    }
-    true
-}
-
-/// Whether the window that had the keyboard before gets it back when the keyboard leaves the strip (only when nobody took it meanwhile:
-/// `geo::restore_to`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum GiveBack {
-    /// At once (Escape, Tab).
-    Now,
-    /// After [`CLICK_SETTLE`]: a click was sent, and the program may take the foreground itself (a menu, a window). If it did not (an icon
-    /// that does its work in the background, a click that was refused), the island would keep the keyboard and swallow the user's typing.
-    AfterClick,
-    /// Never: the foreground is somebody else's already, or the overflow panel was opened and carries the window to go back to.
-    No,
-}
-
-/// The keyboard leaves the strip.
-fn leave_keyboard(back: GiveBack, cx: &mut App) {
+/// Enter (`menu`: the Menu key) on the icon with this key: a click that carries the icon's top left corner as its place.
+pub fn click_by_key(key: IconKey, menu: bool, cx: &App) {
     let Some(st) = cx.try_global::<TrayState>() else { return };
-    let Some(kb) = st.kb else { return };
-    cx.update_global::<TrayState, _>(|s, _| {
-        s.kb = None;
-        s.kb_watch = None;
-    });
-    sync_tip_block(cx);
-    let hwnd = host::home_island_window(Kind::Right, cx).map_or(0, |(_, h)| h);
-    if back != GiveBack::No && kb.previous != 0 {
-        cx.spawn(async move |cx| {
-            if back == GiveBack::AfterClick {
-                cx.background_executor().timer(CLICK_SETTLE).await;
-            }
-            let fg = rf_win::dock::foreground_root();
-            if let Some(target) = geo::restore_to(kb.previous, fg, hwnd, geo::exists(kb.previous)) {
-                geo::give_back(target);
-            }
-        })
-        .detach();
+    let Some(j) = st.lay.visible.iter().position(|&i| st.icons().get(i).is_some_and(|ic| ic.key == key)) else { return };
+    if let Some(rect) = source_rect(Source::Strip(j), cx) {
+        deliver(st.lay.visible[j], if menu { ClickKind::KeyContext } else { ClickKind::KeySelect }, (rect.left, rect.top), cx);
     }
-}
-
-/// A key pressed in the island's window. True when the strip used it.
-pub fn key_down(ev: &KeyDownEvent, cx: &mut App) -> bool {
-    let Some(st) = cx.try_global::<TrayState>() else { return false };
-    let Some(kb) = st.kb else { return false };
-    let m = ev.keystroke.modifiers;
-    let Some(key) = ts::nav_key(&ev.keystroke.key, m.shift, m.control, m.alt) else { return false };
-    let (visible, chevron) = (st.lay.visible.len(), st.lay.chevron);
-    match ts::strip_nav(key, kb.cursor, visible, chevron) {
-        StripOutcome::Stay => {}
-        StripOutcome::Moved(c) => cx.update_global::<TrayState, _>(|s, _| {
-            let on = s.key_at_stop(c);
-            if let Some(k) = &mut s.kb {
-                k.cursor = c;
-                k.on = on;
-            }
-        }),
-        StripOutcome::Click(kind, _) => {
-            // the icon the ring is on by its key (not by the place the ring had when it was last drawn)
-            let target = kb.on.and_then(|key| {
-                let st = cx.try_global::<TrayState>()?;
-                let j = st.lay.visible.iter().position(|&i| st.icons().get(i).is_some_and(|ic| ic.key == key))?;
-                Some((st.lay.visible[j], j))
-            });
-            if let Some((icon, j)) = target
-                && let Some(rect) = source_rect(Source::Strip(j), cx)
-            {
-                deliver(icon, kind, (rect.left, rect.top), cx);
-            }
-            leave_keyboard(GiveBack::AfterClick, cx);
-        }
-        StripOutcome::ToggleOverflow => {
-            // (the panel is told which window had the keyboard: the foreground is the island now, which is no window to go back to)
-            super::panel::toggle_overflow_from_keyboard(kb.previous, cx);
-            leave_keyboard(GiveBack::No, cx);
-        }
-        StripOutcome::Leave => leave_keyboard(GiveBack::Now, cx),
-    }
-    true
 }
 
 // ---------------------------------------------------------------- tests
@@ -1258,7 +1091,7 @@ pub fn key_down(ev: &KeyDownEvent, cx: &mut App) -> bool {
 #[cfg(test)]
 mod tests {
     // (not `super::*`: that would bring in the toolkit's own `test` attribute, which shadows the standard one)
-    use super::{Arrangement, Arc, Dest, DropTarget, Drag, HashMap, IconKey, Instant, Keyboard, Layout, Mutex, Source, StableId, TrayOrder, TrayState, WeakEntity, rules, to_image, tray_source, ts};
+    use super::{Arrangement, Arc, Dest, DropTarget, Drag, HashMap, IconKey, Layout, Mutex, Source, StableId, TrayOrder, TrayState, WeakEntity, rules, to_image, tray_source, ts};
 
     #[test]
     fn with_no_host_a_refresh_does_nothing_and_the_order_file_is_read_only_when_the_first_snapshot_comes() {
@@ -1311,9 +1144,7 @@ mod tests {
             hover: None,
             press: None,
             drag: None,
-            kb: None,
             poll: None,
-            kb_watch: None,
             _sub: None,
         }
     }
@@ -1510,39 +1341,6 @@ mod tests {
     }
 
     #[test]
-    fn the_ring_stays_on_its_icon_when_icons_come_and_go() {
-        let mut st = loaded(2560.0);
-        // the ring is on the third icon (key 103)
-        st.kb = Some(Keyboard { cursor: 2, on: st.key_at_stop(2), previous: 0, opened_at: Instant::now(), been_front: false });
-        assert_eq!(st.kb.unwrap().on, Some(103));
-        // a new program's icon is listed first: it waits in the panel, the strip is as it was and the ring stays
-        let mut snap = tray_source::test_snapshot(0);
-        let mut extra = snap.icons[0].clone();
-        extra.key = 900;
-        extra.id = rf_win::dock::tray_order::StableId::from_program(r"C:\Fake\Yeni.exe", 9);
-        snap.icons.insert(0, extra);
-        let _ = st.set_snapshot(Some(snap), Some(2560.0));
-        let k = st.kb.unwrap();
-        assert_eq!((k.cursor, k.on), (2, Some(103)));
-        assert_eq!(st.lay.overflow.len(), 1);
-        // the user puts the new icon at the front of the strip: everything is one place later and the ring went with its icon (by place
-        // alone it would now be on the icon that was second)
-        let moved = st.index_of(900).unwrap();
-        let (dest, at) = ts::drop_move(&st.lay.visible, moved, true, DropTarget::Strip(0), 9).unwrap();
-        assert!(st.move_icon(moved, dest, at));
-        let k = st.kb.unwrap();
-        assert_eq!((k.cursor, k.on), (3, Some(103)), "the ring is where its icon is now");
-        assert_eq!(st.key_at_stop(k.cursor), Some(103));
-        // its icon goes: the ring stays at the nearest stop and names the icon that is there
-        let mut snap = tray_source::test_snapshot(0);
-        snap.icons.retain(|i| i.key != 103);
-        let _ = st.set_snapshot(Some(snap), Some(2560.0));
-        let k = st.kb.unwrap();
-        assert_eq!(st.key_at_stop(k.cursor), k.on);
-        assert_ne!(k.on, Some(103));
-    }
-
-    #[test]
     fn dropping_an_overflow_icon_on_the_end_gap_of_a_full_strip_shows_it() {
         // 480 px work area: a quarter is 120 px, the chevron and four cells; icons 4 and 5 are in the overflow
         let mut st = loaded(480.0);
@@ -1603,18 +1401,15 @@ mod tests {
         let _ = st.set_snapshot(Some(snap), Some(2560.0));
         assert!(st.drag.is_none());
         assert_eq!(st.lay.visible.len(), 5);
-        // the keyboard cursor was past the strip's end; the strip is one shorter and has no chevron (nothing waits in the panel)
-        st.kb = Some(Keyboard { cursor: 5, on: Some(106), previous: 0, opened_at: Instant::now(), been_front: false });
         let mut snap = tray_source::test_snapshot(0);
         snap.icons.truncate(2);
         let _ = st.set_snapshot(Some(snap), Some(2560.0));
-        assert_eq!(st.kb.unwrap().cursor, 1, "pulled onto the last cell, which is the last stop");
         // the host is off: no strip at all
         st.hover = Some(Source::Strip(0));
         let _ = st.set_snapshot(None, Some(2560.0));
         assert!(st.lay.visible.is_empty() && !st.lay.chevron);
         assert_eq!(st.lay.extra_width(), 0.0);
-        assert!(st.kb.is_none() && st.hover.is_none());
+        assert!(st.hover.is_none());
     }
 
     #[test]

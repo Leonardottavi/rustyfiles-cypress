@@ -125,6 +125,40 @@ const BIG: [(Option<Resolve>, L); 4] = [
     (None, L::ListChecks),
 ];
 
+/// What a key does in the dialog.
+#[derive(Debug, PartialEq)]
+enum Pressed {
+    /// Taken, and nothing happens.
+    Nothing,
+    /// Back from the list to the big answers.
+    Overview,
+    Cancel,
+    /// The answers of the list.
+    Chosen,
+    /// The big answer that is lit.
+    Lit,
+    /// The light goes on by so many answers, round.
+    Move(usize),
+    NotOurs,
+}
+
+/// `on_dialog`: the keyboard is on the dialog itself, not on a button or a list in it. `each`: the list is shown.
+fn pressed(key: &str, held: bool, on_dialog: bool, each: bool) -> Pressed {
+    match key {
+        "escape" if each => Pressed::Overview,
+        "escape" => Pressed::Cancel,
+        // (not a HELD Enter: the press that started the copy, still down, must not answer "replace")
+        "enter" if held => Pressed::Nothing,
+        // (Enter on a button or a list of the dialog presses THAT, not the answer that is lit: Cancel must not replace the files)
+        "enter" if !on_dialog => Pressed::NotOurs,
+        "enter" if each => Pressed::Chosen,
+        "enter" => Pressed::Lit,
+        "down" if !each => Pressed::Move(1),
+        "up" if !each => Pressed::Move(BIG.len() - 1),
+        _ => Pressed::NotOurs,
+    }
+}
+
 impl ConflictView {
     fn send(&mut self, answer: Option<Vec<Resolve>>) {
         if let Some(r) = self.reply.borrow_mut().take() {
@@ -155,37 +189,36 @@ impl ConflictView {
         self.answer(Some(v), window, cx);
     }
 
+    /// Between the big answers and the answer of each file. The button pressed for it is gone then, and the keyboard with it: back to the
+    /// dialog, or Escape would not reach it.
+    fn show_each(&mut self, each: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.each = each;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     fn pick_big(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         match BIG[ix].0.clone() {
             Some(r) => self.all(r, window, cx),
-            None => {
-                self.each = true;
-                cx.notify();
-            }
+            None => self.show_each(true, window, cx),
         }
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match ev.keystroke.key.as_str() {
-            "escape" if self.each => {
-                self.each = false;
-                cx.notify();
-            }
-            "escape" => self.answer(None, window, cx),
-            "enter" if self.each => {
+        match pressed(&ev.keystroke.key, ev.is_held, self.focus.is_focused(window), self.each) {
+            Pressed::Nothing => {}
+            Pressed::Overview => self.show_each(false, window, cx),
+            Pressed::Cancel => self.answer(None, window, cx),
+            Pressed::Chosen => {
                 let c = self.choice.clone();
                 self.answer(Some(c), window, cx);
             }
-            "enter" => self.pick_big(self.hl, window, cx),
-            "down" if !self.each => {
-                self.hl = (self.hl + 1) % BIG.len();
+            Pressed::Lit => self.pick_big(self.hl, window, cx),
+            Pressed::Move(by) => {
+                self.hl = (self.hl + by) % BIG.len();
                 cx.notify();
             }
-            "up" if !self.each => {
-                self.hl = (self.hl + BIG.len() - 1) % BIG.len();
-                cx.notify();
-            }
-            _ => return,
+            Pressed::NotOurs => return,
         }
         cx.stop_propagation();
     }
@@ -347,6 +380,10 @@ impl ConflictView {
 fn button(p: &Palette, id: &'static str, text: &'static str, primary: bool) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(text)
+        .tab_index(0)
+        .focus_visible(p.focus_ring())
         .min_w(px(96.))
         .h(px(32.))
         .px_4()
@@ -407,10 +444,7 @@ impl Render for ConflictView {
             h_flex()
                 .gap_2()
                 .child(
-                    button(&p, "cf-back", t!("Geri"), false).on_click(cx.listener(|v, _, _, cx| {
-                        v.each = false;
-                        cx.notify();
-                    })),
+                    button(&p, "cf-back", t!("Geri"), false).on_click(cx.listener(|v, _, window, cx| v.show_each(false, window, cx))),
                 )
                 .child(div().flex_1())
                 .child(button(&p, "cf-cancel", t!("İptal"), false).on_click(cx.listener(|v, _, window, cx| v.answer(None, window, cx))))
@@ -425,6 +459,14 @@ impl Render for ConflictView {
                 .child(
                     div()
                         .id("cf-newer")
+                        .role(Role::Button)
+                        .aria_label(t!("Yalnızca daha yenileri değiştir"))
+                        .tab_index(0)
+                        .focus_visible(p.focus_ring())
+                        // (4 px at each side for the focus ring, taken back from the row: the text stays where it was)
+                        .px_1()
+                        .mx(px(-4.))
+                        .rounded(theme::RADIUS_XS)
                         .text_sm()
                         .text_color(p.accent)
                         .cursor_pointer()
@@ -438,12 +480,14 @@ impl Render for ConflictView {
 
         div()
             .id("conflict-layer")
+            .role(Role::Dialog)
+            .aria_label(title.clone())
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center()
-            .bg(hsla(0., 0., 0., 0.35))
+            .bg(theme::SCRIM_MODAL)
             .occlude()
             .track_focus(&self.focus)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -452,11 +496,7 @@ impl Render for ConflictView {
                 v_flex()
                     .w(px(if self.each { 640. } else { 480. }))
                     .max_h(relative(0.85))
-                    .rounded(theme::RADIUS)
-                    .bg(p.card_bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .shadow_lg()
+                    .map(|d| p.float_card(d))
                     .overflow_hidden()
                     .text_color(p.text)
                     .child(
@@ -471,9 +511,25 @@ impl Render for ConflictView {
                     .children(single)
                     .child(v_flex().min_h_0().flex_1().child(body))
                     .child(div().px_6().py_4().mt_3().bg(p.hover).border_t_1().border_color(p.divider).child(footer))
-                    .with_animation("conflict-in", Animation::new(std::time::Duration::from_millis(160)).with_easing(ease_out_quint()), |el, t| {
-                        el.opacity(t).mt(px(10. * (1. - t)))
-                    }),
+                    .map(|card| theme::arrive(card, "conflict-in", true)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pressed, pressed};
+
+    /// The Enter that pasted the files is still down when the dialog comes, and "replace" is lit: its repeats answered for the user.
+    #[test]
+    fn a_held_enter_answers_nothing() {
+        for each in [false, true] {
+            for on_dialog in [false, true] {
+                assert_eq!(pressed("enter", true, on_dialog, each), Pressed::Nothing, "{on_dialog} {each}");
+            }
+            assert_eq!(pressed("enter", false, false, each), Pressed::NotOurs, "the button the keyboard is on takes it");
+        }
+        assert_eq!(pressed("enter", false, true, false), Pressed::Lit);
+        assert_eq!(pressed("enter", false, true, true), Pressed::Chosen);
     }
 }

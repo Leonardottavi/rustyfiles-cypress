@@ -78,7 +78,7 @@ pub struct KeyLayer {
     /// None while up, otherwise whether we took the first press. Repeats and release follow it.
     remote_keys: [Option<bool>; 2],
     /// The keys whose press was swallowed and whose release is still to come, indexed by `combo_slot`.
-    combo_down: [bool; 23],
+    combo_down: [bool; 24],
     /// The mask key was sent for the current Windows-key hold because a chord of ours took a key.
     combo_masked: bool,
     /// The clipboard panel's keys whose press was swallowed and whose release is still to come, indexed by `ClipKey::index`.
@@ -102,7 +102,7 @@ impl KeyLayer {
             held: Held { lwin: win_left, rwin: win_right, ..Held::default() },
             remote_win: [false; 2],
             remote_keys: [None; 2],
-            combo_down: [false; 23],
+            combo_down: [false; 24],
             combo_masked: false,
             clip_down: [false; 9],
             task_manager_down: false,
@@ -251,9 +251,9 @@ impl KeyLayer {
                     self.shared.post(Posted::StartTap);
                 }
                 WinOutcome::Combo(c)
-                    if (shell_combos && !matches!(c, super::machine::Combo::Search | super::machine::Combo::ControlCentre | super::machine::Combo::Notifications))
+                    if (shell_combos && !matches!(c, super::machine::Combo::Search | super::machine::Combo::ControlCentre | super::machine::Combo::Notifications | super::machine::Combo::Dock))
                         || (c == super::machine::Combo::Explorer && self.shared.win_e_on())
-                        || (matches!(c, super::machine::Combo::App(_)) && win_key && self.shared.digits_on())
+                        || (matches!(c, super::machine::Combo::App(_) | super::machine::Combo::Dock) && win_key && self.shared.digits_on())
                         || (c == super::machine::Combo::Search && win_key && self.shared.search_on())
                         || (win_key && self.shared.panel_on(c)) =>
                 {
@@ -490,6 +490,8 @@ fn combo_slot(vk: u32) -> Option<usize> {
         // (Win+A and Win+N: the dock's control centre and notifications)
         super::machine::VK_A => Some(21),
         super::machine::VK_N => Some(22),
+        // (Win+T: the keyboard goes to the dock)
+        super::machine::VK_T => Some(23),
         _ => None,
     }
 }
@@ -1264,6 +1266,27 @@ mod tests {
         r.feed.push_raw(key_3, scan_3, 0, false);
         r.win_up(VK_LWIN);
         assert!(r.posted().is_empty());
+    }
+
+    /// Win+T puts the keyboard in the dock exactly while Win+1 .. Win+9 open its apps, beside Explorer too; otherwise it is Windows' own,
+    /// also while the other chords are ours.
+    #[test]
+    fn win_t_is_taken_only_while_the_digits_are() {
+        use crate::winkey::machine::{Combo, VK_T};
+        const SCAN_T: u32 = 0x14;
+        for mut r in [rig_with(true, false, false), combo_rig(false)] {
+            r.win_down(VK_LWIN);
+            assert!(!r.feed.push_raw(VK_T, SCAN_T, 0, true), "off: the press passes");
+            r.feed.push_raw(VK_T, SCAN_T, 0, false);
+            r.win_up(VK_LWIN);
+            assert!(r.posted().is_empty());
+            r.shared.set_digits(true);
+            r.win_down(VK_LWIN);
+            assert!(r.feed.push_raw(VK_T, SCAN_T, 0, true), "on: the press is swallowed");
+            assert!(r.feed.push_raw(VK_T, SCAN_T, 0, false), "and its release");
+            r.win_up(VK_LWIN);
+            assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::Dock)]);
+        }
     }
 
     /// Win+S and Win+Q open the dock's search when Settings asks for it, beside Explorer too; otherwise they are Windows' search,

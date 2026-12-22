@@ -31,7 +31,7 @@ impl Drop for Pidl {
 }
 
 pub(crate) fn parse(path: &Path) -> anyhow::Result<Pidl> {
-    let w = crate::wide::shell_name(path);
+    let w = crate::wide::shell_name(path)?;
     let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
     unsafe { SHParseDisplayName(PCWSTR(w.as_ptr()), None, &mut pidl, 0, None)? };
     Ok(Pidl(pidl))
@@ -57,7 +57,7 @@ pub fn data_object(items: &[PathBuf]) -> anyhow::Result<IDataObject> {
         let mut parents: std::collections::HashMap<&Path, (Pidl, Option<IShellFolder>)> = std::collections::HashMap::new();
         let mut kept: Vec<Pidl> = Vec::with_capacity(items.len());
         for p in items {
-            let pidl = if let (Some(dir), Some(name)) = (p.parent(), p.file_name()) {
+            let pidl = if let Some(dir) = p.parent() {
                 let (parent_pidl, sf) = match parents.entry(dir) {
                     std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                     std::collections::hash_map::Entry::Vacant(e) => {
@@ -66,7 +66,7 @@ pub fn data_object(items: &[PathBuf]) -> anyhow::Result<IDataObject> {
                         e.insert((parent_pidl, sf))
                     }
                 };
-                if let Some(child) = sf.as_ref().and_then(|s| parse_child_pidl(s, name)) {
+                if let Some(child) = sf.as_ref().and_then(|s| parse_child_pidl(s, p)) {
                     let combined = unsafe { ILCombine(Some(parent_pidl.0), Some(child.0)) };
                     if !combined.is_null() { Pidl(combined) } else { parse(p)? }
                 } else {
@@ -86,7 +86,7 @@ pub fn data_object(items: &[PathBuf]) -> anyhow::Result<IDataObject> {
     // (each kept whole: relative ones are the child itself, full ones give their last part)
     let mut kept: Vec<(Pidl, bool)> = Vec::with_capacity(items.len());
     for p in items {
-        let by_name = shell_folder.as_ref().zip(p.file_name()).and_then(|(sf, name)| parse_child_pidl(sf, name));
+        let by_name = shell_folder.as_ref().and_then(|sf| parse_child_pidl(sf, p));
         kept.push(match by_name {
             Some(c) => (c, true),
             None => (parse(p)?, false),
@@ -96,7 +96,9 @@ pub fn data_object(items: &[PathBuf]) -> anyhow::Result<IDataObject> {
     Ok(unsafe { SHCreateDataObject(Some(folder.0), Some(&children), None)? })
 }
 
-fn parse_child_pidl(sf: &windows::Win32::UI::Shell::IShellFolder, name: &std::ffi::OsStr) -> Option<Pidl> {
+/// `item` by its name inside its folder `sf`. None for a name that Windows reads as another item's too: [`parse`], asked next, refuses it.
+fn parse_child_pidl(sf: &windows::Win32::UI::Shell::IShellFolder, item: &Path) -> Option<Pidl> {
+    let name = item.file_name().filter(|_| !crate::wide::reads_as_another(item))?;
     let w: Vec<u16> = name.to_string_lossy().encode_utf16().chain(Some(0)).collect();
     let mut child: *mut ITEMIDLIST = std::ptr::null_mut();
     unsafe { sf.ParseDisplayName(HWND::default(), None, PCWSTR(w.as_ptr()), None, &mut child, std::ptr::null_mut()) }.ok()?;

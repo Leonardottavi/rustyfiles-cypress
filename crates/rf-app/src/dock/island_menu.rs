@@ -343,6 +343,9 @@ pub struct MenuRequest {
     pub tray: bool,
     /// The click, device px, screen coordinates (the menu stands above it).
     pub anchor_x: f32,
+    /// Asked for with the keyboard (`keys.rs`): the pointer is somewhere else, so the menu stands at `anchor_x`, the item's middle along
+    /// the dock.
+    pub by_key: bool,
     /// The island's glass (its tone is the menu's).
     pub glass: Rc<RefCell<IslandGlass>>,
     /// The IME's rows, for a right click on the IME's mode, or the input methods for a click on the input language.
@@ -419,7 +422,7 @@ pub fn open(req: MenuRequest, cx: &mut App) {
 fn basis_of(mon: MonId, kind: host::Kind, cx: &App) -> Option<(f32, Rect, i32)> {
     let (scale, work) = host::monitor_work(cx)?;
     let glass = host::current_glass_rect_on(mon, kind, cx)?;
-    Some((scale, work, if host::vertical(cx) { glass.left } else { glass.top }))
+    Some((scale, work, rf_win::dock::layout::inner_side(glass, host::dock_edge(cx))))
 }
 
 fn on_window_close(cx: &mut App) {
@@ -484,12 +487,12 @@ fn open_now(req: MenuRequest, cx: &mut App) {
     let k = if req.kind == host::Kind::Middle { host::size_on(req.mon, cx) } else { host::side_size_on(req.mon, cx) };
     // (a right click on the empty glass of a bottom dock opens the menu at the pointer, as a context menu: placed above the glass as from
     // an icon, it stood the room an icon grows into and the pointer's height in the glass above the click, issue 2069)
-    let at_pointer = (req.spot == Spot::Glass && !host::vertical(cx)).then(geo::cursor).flatten();
+    let at_pointer = (req.spot == Spot::Glass && !host::vertical(cx) && !req.by_key).then(geo::cursor).flatten();
     let rect = if let Some(c) = at_pointer {
         place::at_pointer(c, (w, h), scale, work)
     } else if host::vertical(cx) {
-        let y = geo::cursor().map_or(req.anchor_x.round() as i32, |(_, y)| y);
-        place::beside_icon(y, glass_top, (w, h), scale, k, work)
+        let y = geo::cursor().filter(|_| !req.by_key).map_or(req.anchor_x.round() as i32, |(_, y)| y);
+        place::beside_icon(y, glass_top, host::dock_edge(cx), (w, h), scale, k, work)
     } else {
         place::above_icon(req.anchor_x.round() as i32, glass_top, (w, h), scale, k, work)
     };

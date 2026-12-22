@@ -81,17 +81,6 @@ pub fn toggle_overflow(cx: &mut App) {
     super::more::toggle_made(OVERFLOW, crate::dock::host::MonId::HOME, cx);
 }
 
-/// [`toggle_overflow`] for the keyboard walk in the tray strip: the foreground is the right island then (the strip took the keyboard for
-/// it), so the panel would remember the island as the window to give the keyboard back to when it is closed with Escape, and the
-/// user's program would never get it back. `previous` is the window the strip took the keyboard from (0: none).
-pub fn toggle_overflow_from_keyboard(previous: isize, cx: &mut App) {
-    // (only an opening needs it; a closing goes back to what the panel remembered)
-    if panel(cx).and_then(|p| p.open) != Some(OVERFLOW) {
-        host_global(cx).previous_hint = Some((previous, std::time::Instant::now()));
-    }
-    toggle_overflow(cx);
-}
-
 /// Where the overflow panel's own content is on the screen (device px, the client area) while it is open; `None` while it is closed or
 /// easing out. (When the panel has grown out of the island the window is the whole glass, with the island's row; the icons' cells are
 /// counted from the content's rectangle.)

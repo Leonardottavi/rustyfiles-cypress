@@ -639,6 +639,9 @@ pub fn download_into(url: &str, is_dir: bool, dest_dir: &Path) -> std::io::Resul
 pub struct Fetched {
     pub path: PathBuf,
     pub left_out: Vec<String>,
+    /// From an FTP server: the paths there that came down whole and whether each is a folder, a folder after what it holds, for
+    /// `ftp::delete_fetched`. Empty from an SFTP server.
+    pub arrived: Vec<(String, bool)>,
 }
 
 /// [`download_into`], saying which items inside a folder were left out: a name Windows cannot use as it is, a second name that
@@ -648,25 +651,31 @@ pub struct Fetched {
 /// download ends with `Interrupted`, what came down so far left as it is.
 pub fn download_checked(url: &str, is_dir: bool, dest_dir: &Path, stop: &dyn Fn() -> bool) -> std::io::Result<Fetched> {
     let name = SftpUrl::parse(url).and_then(|u| u.path.rsplit('/').next().map(str::to_string)).unwrap_or_default();
-    if !local_name_ok(&name) {
-        let msg = if cfg!(windows) { "{name}: this name cannot be used on Windows" } else { "invalid name" };
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr(msg).replace("{name}", &name)));
-    }
-    let local = dest_dir.join(&name);
-    if local.symlink_metadata().is_ok() {
-        let msg = if cfg!(windows) { "{name}: an item of this name is already copied (Windows does not tell names apart by case)" } else { "already exists" };
-        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, crate::tr::tr(msg).replace("{name}", &name)));
-    }
+    let local = landing_place(&name, dest_dir)?;
     let left_out = on_server(url, async |sftp, path| {
         let mut left_out = Vec::new();
         fetch(sftp, path, is_dir, &local, 0, &mut left_out, stop).await.map(|()| left_out)
     })?;
-    Ok(Fetched { path: local, left_out })
+    Ok(Fetched { path: local, left_out, arrived: Vec::new() })
+}
+
+/// Where a server's item `name` lands in `dest_dir`: an error if its name cannot be used here, or is taken there.
+pub(crate) fn landing_place(name: &str, dest_dir: &Path) -> std::io::Result<PathBuf> {
+    if !local_name_ok(name) {
+        let msg = if cfg!(windows) { "{name}: this name cannot be used on Windows" } else { "invalid name" };
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr(msg).replace("{name}", name)));
+    }
+    let local = dest_dir.join(name);
+    if local.symlink_metadata().is_ok() {
+        let msg = if cfg!(windows) { "{name}: an item of this name is already copied (Windows does not tell names apart by case)" } else { "already exists" };
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, crate::tr::tr(msg).replace("{name}", name)));
+    }
+    Ok(local)
 }
 
 /// Whether the item `name` of a server's folder is written into the local copy: a name Windows can use as it is, and not one that
 /// differs only in case from a name already written there (`taken`, which it joins).
-fn comes_down(name: &str, taken: &mut std::collections::HashSet<String>) -> bool {
+pub(crate) fn comes_down(name: &str, taken: &mut std::collections::HashSet<String>) -> bool {
     // (Linux tells names apart by case: `File.txt` and `file.txt` are two files there)
     local_name_ok(name) && taken.insert(if cfg!(windows) { name.to_lowercase() } else { name.to_string() })
 }
@@ -772,11 +781,12 @@ fn unix_secs(t: std::time::SystemTime) -> Option<u32> {
     t.duration_since(std::time::UNIX_EPOCH).ok().and_then(|d| u32::try_from(d.as_secs()).ok())
 }
 
-fn local_name(local: &Path) -> std::io::Result<String> {
-    local
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr("dosya adı yok")))
+/// The name `local` goes up under. One that is not valid Unicode is refused: two of them in a folder became one name on the server.
+pub(crate) fn local_name(local: &Path) -> std::io::Result<String> {
+    let wrong = |text: String| std::io::Error::new(std::io::ErrorKind::InvalidInput, text);
+    let name = local.file_name().ok_or_else(|| wrong(crate::tr::tr("dosya adı yok").into()))?;
+    let odd = || wrong(crate::tr::tr("{name}: bu ad geçerli Unicode değil, sunucuya gönderilemez").replace("{name}", &name.to_string_lossy()));
+    name.to_str().map(str::to_owned).ok_or_else(odd)
 }
 
 async fn put_tree(sftp: &SftpSession, local: &Path, remote: String, depth: u32) -> std::io::Result<()> {
@@ -787,7 +797,10 @@ async fn put_tree(sftp: &SftpSession, local: &Path, remote: String, depth: u32) 
         return Err(sftp_error("SFTP upload", &remote, "folders too deep"));
     }
     if let Err(e) = sftp.create_dir(remote.as_str()).await {
-        // (already there: written into; anything else shows when its files fail)
+        // (already there: written into; anything else is an error here, since an empty folder has no file that would fail after it)
+        if !sftp.metadata(remote.as_str()).await.is_ok_and(|m| m.is_dir()) {
+            return Err(sftp_error("SFTP upload", &remote, e));
+        }
         log::debug!("sftp mkdir {remote}: {e}");
     }
     for e in std::fs::read_dir(local)? {
@@ -823,6 +836,64 @@ async fn put(sftp: &SftpSession, local: &Path, remote: String) -> std::io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two names that are not valid Unicode became one on the way (`a\u{fffd}.txt`), so the second went up over the first, and a move
+    /// then deleted both here.
+    #[test]
+    fn a_name_that_is_not_unicode_is_not_sent_as_another() {
+        #[cfg(windows)]
+        let odd = std::os::windows::ffi::OsStringExt::from_wide(&[0x61, 0xd800]);
+        #[cfg(unix)]
+        let odd = std::os::unix::ffi::OsStringExt::from_vec(vec![0x61, 0xff]);
+        let odd: std::ffi::OsString = odd;
+        assert!(local_name(&Path::new("d").join(odd)).is_err());
+        assert_eq!(local_name(Path::new("d/\u{65e5} b.txt")).unwrap(), "\u{65e5} b.txt");
+    }
+
+    /// A folder the server refused was only logged: an empty one has no file to fail after it, so it counted as up, and a move then
+    /// deleted the one here.
+    #[test]
+    fn an_empty_folder_the_server_did_not_make_is_an_error() {
+        use russh_sftp::protocol::{Attrs, FileAttributes, FileMode, Status, StatusCode};
+        /// Holds the folder `/there` and the file `/file`, and makes every folder but one named `denied`.
+        struct Server;
+        impl russh_sftp::server::Handler for Server {
+            type Error = StatusCode;
+            fn unimplemented(&self) -> StatusCode {
+                StatusCode::OpUnsupported
+            }
+            async fn mkdir(&mut self, id: u32, path: String, _: FileAttributes) -> Result<Status, StatusCode> {
+                match path.as_str() {
+                    "/there" | "/file" => Err(StatusCode::Failure),
+                    p if p.ends_with("/denied") => Err(StatusCode::PermissionDenied),
+                    _ => Ok(Status { id, status_code: StatusCode::Ok, error_message: String::new(), language_tag: String::new() }),
+                }
+            }
+            async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
+                let kind = match path.as_str() {
+                    "/there" => FileMode::DIR,
+                    "/file" => FileMode::REG,
+                    _ => return Err(StatusCode::NoSuchFile),
+                };
+                Ok(Attrs { id, attrs: FileAttributes { permissions: Some(kind.bits() | 0o755), ..Default::default() } })
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("rf-sftp-mkdir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["denied", "holder/denied", "file", "there", "new"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        runtime().block_on(async {
+            let (here, there) = tokio::io::duplex(64 * 1024);
+            russh_sftp::server::run(there, Server).await;
+            let sftp = SftpSession::new(here).await.unwrap();
+            for (name, up) in [("denied", false), ("holder", false), ("file", false), ("there", true), ("new", true)] {
+                let sent = put_tree(&sftp, &dir.join(name), format!("/{name}"), 0).await;
+                assert_eq!(sent.is_ok(), up, "{name}: {sent:?}");
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_time_sftp_cannot_carry_is_not_sent() {

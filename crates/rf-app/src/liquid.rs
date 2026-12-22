@@ -47,14 +47,30 @@ fn black(a: f32) -> Hsla {
     hsla(0., 0., 0., a)
 }
 
-fn ease_out(t: f32) -> f32 {
+pub(crate) fn ease_out(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
 }
 
 /// A shadow with an offset and a blur (the element's `shadow_*` helpers are too heavy for a thumb).
-fn shadow(y: f32, blur: f32, alpha: f32) -> Vec<BoxShadow> {
-    vec![BoxShadow::new(px(0.), px(y), black(alpha)).blur_radius(px(blur))]
+fn shadow(y: f32, blur: f32, alpha: f32) -> BoxShadow {
+    BoxShadow::new(px(0.), px(y), black(alpha)).blur_radius(px(blur))
+}
+
+/// The line around a resting thumb, outside its white: without it the thumb had 1.5 : 1 on the light theme's track and 1.8 on a light
+/// accent.
+pub fn thumb_edge() -> Hsla {
+    black(0.50)
+}
+
+/// Under a thumb at rest: a short shadow and its [`thumb_edge`], 1 px wide.
+fn thumb_shadows() -> Vec<BoxShadow> {
+    vec![shadow(1., 2., 0.18), BoxShadow::new(px(0.), px(0.), thumb_edge()).spread_radius(px(1.))]
+}
+
+/// Under a held thumb, which is see-through: a deeper shadow. Its line is [`LENS_RIM`].
+fn held_shadows() -> Vec<BoxShadow> {
+    vec![shadow(3., 10., 0.28)]
 }
 
 // ---------------------------------------------------------------- the switch
@@ -175,9 +191,22 @@ fn switches() -> std::sync::MutexGuard<'static, BTreeMap<String, SwitchMotion>> 
     SWITCHES.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// The track and thumb of a switch, over glass. The caller adds the state word beside it. `toggle` runs on a click; a disabled switch
-/// takes none. Keyboard behaviour is the same as the classic switch's (it has none of its own).
-pub fn switch_track(id: ElementId, p: &Palette, on: bool, disabled: bool, toggle: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+/// The track's border. It shows on a switch that is off, whose wash alone can hardly be told from the ground; the others have it too, so
+/// the thumb does not move.
+const SW_BORDER: f32 = 1.0;
+/// The switch takes the pointer this far around the track (24 px of height in all, the least a target should have), and shows the
+/// keyboard's ring there. The row does not see it: it is taken back from the margins.
+const SW_ROOM: f32 = 2.0;
+
+/// The line around a track: see [`SW_BORDER`].
+pub fn switch_track_border(on: bool, disabled: bool, p: &Palette) -> Hsla {
+    if on || disabled { transparent_black() } else { p.text_secondary }
+}
+
+/// The track and thumb of a switch, over glass. The caller adds the state word beside it, and what the switch is for as its
+/// `aria_label`. `toggle` runs on a click; a disabled switch takes none and is no tab stop. Keyboard behaviour is the same as the
+/// classic switch's (it has none of its own).
+pub fn switch_track(id: ElementId, p: &Palette, on: bool, disabled: bool, toggle: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
     let now = Instant::now();
     let animate = crate::settings::animations();
     let (progress, running) = {
@@ -186,7 +215,11 @@ pub fn switch_track(id: ElementId, p: &Palette, on: bool, disabled: bool, toggle
         (m.see(on, now, animate), m.running(now, animate))
     };
     let group: SharedString = format!("liquid-switch-{id}").into();
-    let (rest, held) = (switch_thumb(progress, false), switch_thumb(progress, true));
+    // (a child's place counts from inside the border)
+    let [rest, held] = [false, true].map(|held| {
+        let r = switch_thumb(progress, held);
+        Rect { x: r.x - SW_BORDER, y: r.y - SW_BORDER, ..r }
+    });
     let mut thumb = div()
         .id(ElementId::from((id.clone(), "thumb")))
         .absolute()
@@ -196,21 +229,19 @@ pub fn switch_track(id: ElementId, p: &Palette, on: bool, disabled: bool, toggle
         .h(px(rest.h))
         .rounded_full()
         .bg(switch_thumb_fill(false, disabled));
-    thumb.style().box_shadow = Some(shadow(1., 2., 0.18));
     if !disabled {
-        // while the pointer is down on the switch (the track is the group) the thumb grows into the glass lens; it overhangs the
+        thumb.style().box_shadow = Some(thumb_shadows());
+        // while the pointer is down on the switch (the group) the thumb grows into the glass lens; it overhangs the
         // track, so nothing above clips it
         thumb = thumb.group_active(group.clone(), move |mut s| {
             s = s.left(px(held.x)).top(px(held.y)).w(px(held.w)).h(px(held.h)).bg(switch_thumb_fill(true, false)).border_1().border_color(white(LENS_RIM));
-            s.box_shadow = Some(shadow(3., 10., 0.28));
+            s.box_shadow = Some(held_shadows());
             s
         });
     }
-    let mut track = div()
-        .id(id)
-        .group(group)
-        // Tab reaches the switch, Enter / Space flips it (as the classic one)
-        .tab_index(0)
+    let track = div()
+        .border(px(SW_BORDER))
+        .border_color(switch_track_border(on, disabled, p))
         .relative()
         .flex_shrink_0()
         .w(px(SW_W))
@@ -233,10 +264,22 @@ pub fn switch_track(id: ElementId, p: &Palette, on: bool, disabled: bool, toggle
             .size_full(),
         )
         .child(thumb);
-    if !disabled {
-        track = track.cursor_pointer().on_click(move |_, window, cx| toggle(window, cx));
+    let switch = div()
+        .id(id)
+        .group(group)
+        .role(Role::Switch)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .aria_disabled(disabled)
+        .flex_shrink_0()
+        .p(px(SW_ROOM))
+        .m(px(-SW_ROOM))
+        .rounded_full()
+        .child(track);
+    if disabled {
+        return switch;
     }
-    track.into_any_element()
+    // Tab reaches the switch, Enter / Space flips it (as the classic one)
+    switch.tab_index(0).focus_visible(p.focus_ring()).cursor_pointer().on_click(move |_, window, cx| toggle(window, cx))
 }
 
 // ---------------------------------------------------------------- the slider
@@ -334,14 +377,14 @@ pub fn slider_parts(id: usize, group: SharedString, p: &Palette, inner_w: f32, f
         .rounded_full();
     if dragging {
         thumb = thumb.bg(switch_thumb_fill(true, false)).border_1().border_color(white(LENS_RIM));
-        thumb.style().box_shadow = Some(shadow(3., 10., 0.28));
+        thumb.style().box_shadow = Some(held_shadows());
     } else {
         thumb = thumb.bg(switch_thumb_fill(false, false)).group_active(group, move |mut s| {
             s = s.left(px(held.x)).top(px(held.y)).w(px(held.w)).h(px(held.h)).bg(switch_thumb_fill(true, false)).border_1().border_color(white(LENS_RIM));
-            s.box_shadow = Some(shadow(3., 10., 0.28));
+            s.box_shadow = Some(held_shadows());
             s
         });
-        thumb.style().box_shadow = Some(shadow(1., 2., 0.18));
+        thumb.style().box_shadow = Some(thumb_shadows());
     }
     // the resting box sits at the value; the thumb in it grows about its centre
     let lane = div().absolute().left(px(at.thumb_x)).top(px((inner_h - SL_REST_H) / 2.0)).w(px(SL_REST_W)).h(px(SL_REST_H)).child(thumb).into_any_element();
@@ -358,6 +401,11 @@ pub fn dropdown_fill(dark: bool, hovered: bool) -> Hsla {
         (false, false) => black(0.06),
         (false, true) => black(0.10),
     }
+}
+
+/// A control on [`dropdown_fill`] while it is held down: the step after its hover.
+pub fn pressed_fill(dark: bool) -> Hsla {
+    if dark { white(0.20) } else { black(0.14) }
 }
 
 /// The capsule behind the row under the pointer or the keyboard focus: white at 12 % (dark) or black at 6 % (light), no border.
@@ -518,10 +566,11 @@ pub fn highlight_capsule(top: f32, m: &Metrics, dark: bool) -> AnyElement {
 mod tests {
     // (named imports: `super::*` would bring gpui's own `test` attribute along and shadow the standard one)
     use super::{
-        Glide, LENS_RIM, SL_BOX_H, SL_REST_H, SL_REST_W, SL_TRACK_H, SW_H, SW_STALE, SW_W, SwitchMotion, TickSlot, black, dropdown_fill, glide_pos, has_tick_column, highlight_fill,
-        highlight_top, metrics, row_in_view, scaled, slide_progress, slider_centre, slider_layout, slider_thumb, slider_track_fill, switch_thumb, switch_thumb_fill, switch_track_fill, tick_cell, tick_slot, white,
+        Glide, LENS_RIM, Palette, SL_BOX_H, SL_REST_H, SL_REST_W, SL_TRACK_H, SW_H, SW_ROOM, SW_STALE, SW_W, SwitchMotion, TickSlot, black, dropdown_fill, glide_pos, has_tick_column, highlight_fill,
+        highlight_top, metrics, pressed_fill, row_in_view, scaled, slide_progress, slider_centre, slider_layout, slider_thumb, slider_track_fill, switch_thumb, switch_thumb_fill, switch_track_border, switch_track_fill, thumb_edge, tick_cell, tick_slot, white,
     };
-    use gpui_kit::{Rgba, hsla};
+    use crate::theme::contrast_ratio;
+    use gpui_kit::{Rgba, hsla, rgb};
     use std::time::{Duration, Instant};
 
     fn near(a: f32, b: f32) -> bool {
@@ -657,6 +706,28 @@ mod tests {
         assert!(near(LENS_RIM, 0.9));
     }
 
+    /// WCAG 2.2, 1.4.11: the parts a control is known by have 3 : 1 against what is beside them. Over the glass as the veil leaves it.
+    #[test]
+    fn a_switch_and_a_thumb_can_be_told_from_what_they_stand_on() {
+        for p in [Palette::light(), Palette::dark()] {
+            let ground: Rgba = if p.dark { rgb(0x202020) } else { rgb(0xF3F3F3) };
+            for behind in [ground, Rgba { r: 0.5, g: 0.5, b: 0.5, a: 1. }] {
+                // (the worst a veil lets through: the ground at which the fainter text just reads)
+                let [w, ..] = crate::veil::window(&p, behind, [0.; 3]);
+                let ground = behind.blend(p.window_bg.alpha(w).into());
+                let line = ground.blend(switch_track_border(false, false, &p).into());
+                assert!(contrast_ratio(line, ground) >= 3., "dark={}: the off track's line", p.dark);
+            }
+            let thumb: Rgba = white(1.).into();
+            // (the accents the app falls back to; a user's own is any colour)
+            for track in [ground.blend(switch_track_fill(false, p.dark, false, p.accent).into()), rgb(0x60CDFF), rgb(0x005FB8), ground] {
+                let edge = track.blend(thumb_edge().into());
+                assert!(contrast_ratio(thumb, edge).max(contrast_ratio(thumb, track)) >= 3., "dark={}: a thumb on {track:?}", p.dark);
+            }
+        }
+        assert!(SW_H + 2. * SW_ROOM >= 24., "a target of 24 px");
+    }
+
     #[test]
     fn the_slider_thumb_is_a_22_by_14_capsule_that_grows_to_34_by_22_about_the_same_centre() {
         let (r, h) = (slider_thumb(false), slider_thumb(true));
@@ -699,6 +770,19 @@ mod tests {
         assert_eq!(slider_track_fill(true), white(0.16));
         assert_eq!(slider_track_fill(false), black(0.14));
         assert_eq!(SL_TRACK_H, 4.0);
+    }
+
+    /// A press that looks like the hover is a click nobody sees.
+    #[test]
+    fn each_state_of_a_control_over_glass_is_a_step_from_the_last() {
+        for (dark, ground) in [(true, rgb(0x202020)), (false, rgb(0xF3F3F3))] {
+            let on = |fill: gpui_kit::Hsla| ground.blend(fill.into());
+            let once = on(highlight_fill(dark));
+            let steps = [ground, on(dropdown_fill(dark, false)), on(dropdown_fill(dark, true)), on(pressed_fill(dark))];
+            for (a, b) in steps.iter().zip(&steps[1..]).chain([(&once, &once.blend(highlight_fill(dark).into()))]) {
+                assert!((a.r - b.r).abs() >= 0.035, "dark={dark}: {a:?} -> {b:?}");
+            }
+        }
     }
 
     #[test]

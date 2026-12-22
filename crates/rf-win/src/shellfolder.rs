@@ -149,7 +149,7 @@ fn by_id_list(parsing: &str) -> Option<IShellItem> {
 }
 
 fn by_name(parsing: &str) -> windows::core::Result<IShellItem> {
-    let w = crate::wide::shell_name(parsing);
+    let w = crate::wide::shell_name(parsing)?;
     unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) }
 }
 
@@ -436,7 +436,8 @@ pub(crate) fn is_namespace_name(s: &str) -> bool {
 /// refuses). The caller frees it with `CoTaskMemFree`.
 pub(crate) fn id_list(parsing: &str) -> anyhow::Result<*mut ITEMIDLIST> {
     ensure_com();
-    let w = crate::wide::shell_name(parsing.trim());
+    // (as given first: a name that ends in a space must not pass as the item without it)
+    let w = crate::wide::shell_name(parsing).and_then(|_| crate::wide::shell_name(parsing.trim()))?;
     let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
     match unsafe { SHParseDisplayName(PCWSTR(w.as_ptr()), None, &mut pidl, 0, None) } {
         Ok(()) => Ok(pidl),

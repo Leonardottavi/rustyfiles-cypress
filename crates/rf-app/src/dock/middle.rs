@@ -36,7 +36,7 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
 use rf_win::dock::hover::Slot;
-use rf_win::dock::layout::{ICON_REST, MIDDLE_HEIGHT, radius};
+use rf_win::dock::layout::{DockEdge, ICON_REST, MIDDLE_HEIGHT, radius};
 use rf_win::dock::magnify::{self, Frame, Presence};
 use rf_win::dock::{DockItem, IconSource, PinnedApp, Place, hit, model};
 use rf_win::tasklist::Task;
@@ -45,6 +45,7 @@ use super::backdrop::IslandGlass;
 use super::host::{self, Kind, MonId};
 use super::reorder::{self, Landing};
 use super::{app_menu, feedback, hover_preview};
+use super::keys::{self, Stop};
 use super::icon_levels::{self, LevelStore};
 use super::icons::{self, IconCache};
 use super::look;
@@ -730,7 +731,7 @@ impl MiddleIsland {
     /// The second click on the empty glass shows the desktop; an edge strip is routed to its item. The icons stand still either way.
     fn pressed_at(&mut self, at: Point<Pixels>, clicks: usize, cx: &mut Context<Self>) {
         let raw_at = at;
-        let at = if host::vertical(cx) { point(at.y, at.x) } else { at };
+        let at = host::island_point(self.mon, Kind::Middle, at, cx);
         let k = host::size_on(self.mon, cx);
         let point = (f32::from(at.x) / k, f32::from(at.y) / k);
         let edge_ix = super::empty::edge_owner(&self.last_icons, point, self.last_edge);
@@ -754,7 +755,7 @@ impl MiddleIsland {
     /// icon in the hand is first moved to where the button came up, so that a release well outside the dock (the moves out there are not
     /// delivered) puts it back instead of dropping it at the last place it was seen.
     fn released_at(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let at = if host::vertical(cx) { point(at.y, at.x) } else { at };
+        let at = host::island_point(self.mon, Kind::Middle, at, cx);
         let k = host::size_on(self.mon, cx);
         let point = (f32::from(at.x) / k, f32::from(at.y) / k);
         let edge_release = super::empty::edge_owner(&self.last_icons, point, self.last_edge);
@@ -786,7 +787,7 @@ impl MiddleIsland {
 
     /// A button went down on the icon `ix`: it dips until the button is up (`released`).
     fn item_pressed(&mut self, ix: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let at = if host::vertical(cx) { point(at.y, at.x) } else { at };
+        let at = host::island_point(self.mon, Kind::Middle, at, cx);
         let k = host::size_on(self.mon, cx);
         self.press_at = Some((ix, f32::from(at.x) / k, f32::from(at.y) / k));
         self.swallow_click = false;
@@ -941,7 +942,7 @@ impl MiddleIsland {
             for (item, &(x, w)) in self.items.iter().zip(spans) {
                 let DockItem::App(a) = item else { continue };
                 let (left, right) = min_target_span(glass.left, x, w, unit);
-                let r = rf_win::dock::layout::edge_axes(rf_win::dock::layout::Rect::new(left, glass.top, right, glass.bottom), edge);
+                let r = rf_win::dock::layout::from_edge_axes(rf_win::dock::layout::Rect::new(left, glass.top, right, glass.bottom), edge);
                 targets.extend(a.windows.iter().map(|&h| (h, [r.left, r.top, r.right, r.bottom])));
             }
         }
@@ -1061,6 +1062,11 @@ impl MiddleIsland {
         if self.right.icon_up() || self.drag.is_some() {
             return;
         }
+        self.item_menu(ix, false, cx);
+    }
+
+    /// Item `ix`'s menu (`by_key`: asked for with the keyboard, so the pointer is somewhere else).
+    fn item_menu(&mut self, ix: usize, by_key: bool, cx: &mut Context<Self>) {
         if !cx.global::<Settings>().dock_app_menu {
             return;
         }
@@ -1083,6 +1089,7 @@ impl MiddleIsland {
                     offered: Vec::new(),
                     tray: false,
                     anchor_x,
+                    by_key,
                     glass: self.glass.clone(),
                     ime: None,
                 },
@@ -1104,7 +1111,7 @@ impl MiddleIsland {
     /// with Shift held - opens the dock's menu (`island_menu`: Task Manager, the dock's quick switches). Without Shift, a click on an
     /// icon (or its running mark) opens that app's menu.
     fn row_right_click(&mut self, at: Point<Pixels>, shift: bool, cx: &mut Context<Self>) {
-        let at = if host::vertical(cx) { point(at.y, at.x) } else { at };
+        let at = host::island_point(self.mon, Kind::Middle, at, cx);
         if self.right.row_up() || self.drag.is_some() {
             return;
         }
@@ -1119,6 +1126,7 @@ impl MiddleIsland {
                     offered: Vec::new(),
                     tray: false,
                     anchor_x: x as f32,
+                    by_key: false,
                     glass: me.glass.clone(),
                     ime: None,
                 },
@@ -1255,18 +1263,38 @@ impl MiddleIsland {
         if std::mem::take(&mut self.swallow_click) {
             return;
         }
+        self.open_item(ix, rf_win::dock::foreground_root(), cx);
+    }
+
+    /// The island's items for the keyboard walk.
+    pub(super) fn key_stops(&self) -> Vec<Stop> {
+        self.items.iter().filter_map(stop_of).collect()
+    }
+
+    /// Enter (`menu`: the Menu key) on an item, once the user's window has the keyboard back (`keys.rs`). No window counts as the one in
+    /// front: Enter brings an app forward and never puts it away.
+    pub(super) fn key_press(&mut self, on: &Stop, menu: bool, cx: &mut Context<Self>) {
+        let Some(ix) = self.items.iter().position(|i| stop_of(i).as_ref() == Some(on)) else { return };
+        if menu {
+            self.item_menu(ix, true, cx);
+        } else {
+            self.open_item(ix, 0, cx);
+        }
+    }
+
+    /// Opens item `ix` while `foreground` is the window in front.
+    fn open_item(&mut self, ix: usize, foreground: isize, cx: &mut Context<Self>) {
         // (a click answers the question a preview asks: it goes)
         hover_preview::clicked(cx);
         match self.items.get(ix).cloned() {
-            Some(DockItem::App(app)) => self.click_app(ix, app, cx),
+            Some(DockItem::App(app)) => self.click_app(ix, app, foreground, cx),
             Some(DockItem::Place(p)) => super::actions::open_place(p),
             _ => {}
         }
     }
 
     /// A click on an app: what it does is `model::click_action`'s, how the icon answers is `feedback::answer`'s.
-    fn click_app(&mut self, ix: usize, app: rf_win::dock::DockApp, cx: &mut Context<Self>) {
-        let foreground = rf_win::dock::foreground_root();
+    fn click_app(&mut self, ix: usize, app: rf_win::dock::DockApp, foreground: isize, cx: &mut Context<Self>) {
         let action = model::click_action(&app.windows, foreground, rf_win::window::is_minimized(foreground));
         // (an app that is not running and cannot be started: nothing to do, as before)
         if action == rf_win::dock::ClickAction::Start && app.launch.is_none() {
@@ -1325,7 +1353,7 @@ impl MiddleIsland {
     /// held).
     fn drag_pointer(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
         let k = host::size_on(self.mon, cx);
-        let pos = if host::vertical(cx) { point(ev.position.y, ev.position.x) } else { ev.position };
+        let pos = host::island_point(self.mon, Kind::Middle, ev.position, cx);
         let (x, y) = (f32::from(pos.x) / k, f32::from(pos.y) / k);
         let left = ev.pressed_button == Some(MouseButton::Left);
         if self.drag.is_none() {
@@ -1589,6 +1617,15 @@ fn item_name(item: &DockItem) -> String {
     }
 }
 
+/// The item as the keyboard walk knows it (`keys.rs`); the separator is none.
+fn stop_of(item: &DockItem) -> Option<Stop> {
+    match item {
+        DockItem::App(a) => Some(Stop::App(a.key.clone())),
+        DockItem::Place(p) => Some(Stop::Place(*p)),
+        DockItem::Separator => None,
+    }
+}
+
 /// The title on a task button of the One bar with window titles: the foreground (or most recently used)
 /// window's own title (e.g. `"notes.rs - Visual Studio Code"`), appending `" - <App>"` when the window title does not
 /// already include the app name, and falling back to the app name when no window title is available.
@@ -1650,10 +1687,10 @@ impl Render for MiddleIsland {
         window.keep_left_to_right(true);
         let env = host::env_on(self.mon, cx);
         let mon = self.mon;
-        let vertical = host::vertical(cx);
+        let edge = host::dock_edge(cx);
+        let vertical = edge.is_vertical();
         // the One bar with window titles: a row of task buttons in the thin bar, which does not grow (thin.rs)
         let titles = super::thin::window_titles();
-        let physical = |b: [f32; 4]| if vertical { [b[1], b[0], b[3], b[2]] } else { b };
         // the dock's size factor: the arithmetic below is in dock units, a length is drawn as units times `k`
         let k = env.size;
         let u = move |v: f32| px(v * k);
@@ -1698,7 +1735,13 @@ impl Render for MiddleIsland {
         }
         let mut inset = host::insets_on(mon, Kind::Middle, cx);
         inset.margins = inset.margins.map(|v| v / k);
-        if vertical { inset.margins = [inset.margins[1], inset.margins[0], inset.margins[3], inset.margins[2]]; }
+        // (in the dock's own axes: from the start of the edge, the inner side, the end of the edge, the outer side)
+        let [left, top, right, bottom] = inset.margins;
+        inset.margins = match edge {
+            DockEdge::Bottom => inset.margins,
+            DockEdge::Left => [top, right, bottom, left],
+            DockEdge::Right => [top, left, bottom, right],
+        };
         inset.growth /= k;
         let [ml, _, mr, mb] = inset.margins;
         // The window may be narrower than the icons want (the side islands and the screen leave it less): lay the icons out for the
@@ -1825,6 +1868,13 @@ impl Render for MiddleIsland {
 
         // the glass and the part of the window that takes the pointer follow the frame (only what moved is sent on)
         let scale = env.unit();
+        // a box (x, y, w, h, device px) from the dock's own axes to the window's
+        let window_px = (physical_w * scale).round();
+        let physical = |b: [f32; 4]| match edge {
+            DockEdge::Bottom => b,
+            DockEdge::Left => [window_px - b[1] - b[3], b[0], b[3], b[2]],
+            DockEdge::Right => [b[1], b[0], b[3], b[2]],
+        };
         let edge_boxes: Vec<[f32; 4]> = super::empty::edge_boxes(&self.last_icons, vh).iter().map(|b| physical(plan::to_device(*b, scale))).collect();
         let boxes: Vec<[f32; 4]> = pic.out_of_glass.iter().chain(&posed).chain(&edge_boxes).map(|b| physical(plan::to_device(*b, scale))).collect();
         let mut glass_px = plan::to_device(pic.glass, scale);
@@ -1864,6 +1914,8 @@ impl Render for MiddleIsland {
         let mut held_cell: Option<AnyElement> = None;
         let drop_fill = pal.hover_fill().hsla();
         let shadow_o = super::icon_shadow::opacity(pal, cx);
+        // the item the keyboard is on, if it is in this island (`keys.rs`)
+        let key_ix = keys::here(mon, cx).and_then(|on| self.items.iter().position(|i| stop_of(i).as_ref() == Some(&on)));
         for (ix, item) in self.items.iter().enumerate() {
             let Draw { x, w, held, dx, grow, up, opacity, mark, failed } = draws[ix];
             // (an app's or a place's picture on whole device pixels: `plan::whole_pixels`)
@@ -1880,7 +1932,7 @@ impl Render for MiddleIsland {
                 DockItem::Separator => div()
                     .absolute()
                     .when(!vertical, |d| d.left(u(x)).bottom(u(mb + baseline + (ICON_REST - 36.0) * sq.icon / 2.0)).w(u(w)).h(u(36. * sq.icon)))
-                    .when(vertical, |d| d.top(u(x)).right(u(mb + baseline + (ICON_REST - 36.0) * sq.icon / 2.0)).h(u(w)).w(u(36. * sq.icon)))
+                    .when(vertical, |d| host::outer(d.top(u(x)), edge, u(mb + baseline + (ICON_REST - 36.0) * sq.icon / 2.0)).h(u(w)).w(u(36. * sq.icon)))
                     .bg(pal.separator().hsla())
                     .into_any_element(),
                 DockItem::App(_) | DockItem::Place(_) if titles => {
@@ -1941,7 +1993,7 @@ impl Render for MiddleIsland {
                             d.child(div().absolute().top(u(-1.0)).right(u(-1.0)).size(u(r)).rounded_full().bg(look::attention_dot().hsla()).border(u(1.0)).border_color(gpui::hsla(0., 0., 1., 0.9)))
                         });
                     let hover_bg = pal.hover_fill().hsla();
-                    div()
+                    let button = div()
                         .id(("dock-item", ix))
                         .absolute()
                         .left(u(x + dx))
@@ -2035,8 +2087,9 @@ impl Render for MiddleIsland {
                             me.right_click(ix, cx);
                         }))
                         .on_mouse_up(MouseButton::Middle, cx.listener(move |me, _, _, _| me.middle_click(ix)))
-                        .on_scroll(cx.listener(move |me, ev: &ScrollEvent, _, cx| me.item_scrolled(ix, ev, cx)))
-                        .into_any_element()
+                        .on_scroll(cx.listener(move |me, ev: &ScrollEvent, _, cx| me.item_scrolled(ix, ev, cx)));
+                    let name = task_button_title(item, &self.last_groups, self.last_foreground);
+                    keys::item(button, name, key_ix == Some(ix), u(6.0), cx).into_any_element()
                 }
                 DockItem::App(_) | DockItem::Place(_) => {
                     // The picture kept at the size nearest above the one this icon is drawn at in this frame (device px: its width in
@@ -2106,7 +2159,7 @@ impl Render for MiddleIsland {
                         if !has_marks { picture } else { marks(div().absolute().left(u(0.0)).top(u(0.0)).size(u(w)).child(picture)).into_any_element() }
                     } else {
                         let g = grow * w;
-                        marks(div().absolute().when(!vertical, |d| d.left(u(dx - g)).top(u(-up - g))).when(vertical, |d| d.top(u(dx - g)).left(u(-up - g))).w(u(w + 2.0 * g)).h(u(w + 2.0 * g)).opacity(opacity).child(picture)).into_any_element()
+                        marks(div().absolute().when(!vertical, |d| d.left(u(dx - g)).top(u(-up - g))).when(vertical, |d| host::inner(d.top(u(dx - g)), edge, u(-up - g))).w(u(w + 2.0 * g)).h(u(w + 2.0 * g)).opacity(opacity).child(picture)).into_any_element()
                     };
                     // the plate under the icon the pointer is on ("Highlight"): a little bigger than the icon, drawn first, under the picture.
                     // It must stay on the glass: the window shows nothing outside its region (the glass and the icons' boxes, `hit`), so
@@ -2117,15 +2170,15 @@ impl Render for MiddleIsland {
                         div()
                             .absolute()
                             .when(!vertical, |d| d.left(u(-along)).top(u(-away)).w(u(pw)).h(u(ph)))
-                            .when(vertical, |d| d.top(u(-along)).left(u(-away)).h(u(pw)).w(u(ph)))
+                            .when(vertical, |d| host::inner(d.top(u(-along)), edge, u(-away)).h(u(pw)).w(u(ph)))
                             .rounded(u(4.0))
                             .bg(pal.hover_fill().hsla())
                     });
-                    div()
+                    let icon = div()
                         .id(("dock-item", ix))
                         .absolute()
                         .when(!vertical, |d| d.left(u(x)).bottom(u(mb + baseline)))
-                        .when(vertical, |d| d.top(u(x)).right(u(mb + baseline)))
+                        .when(vertical, |d| host::outer(d.top(u(x)), edge, u(mb + baseline)))
                         .w(u(w))
                         .h(u(w))
                         .cursor_pointer()
@@ -2191,7 +2244,7 @@ impl Render for MiddleIsland {
                             };
                             let (dw, dh) = (dw * size, dh * size);
                             // the mark stays under its icon: it is the icon's child, and the icons stand on one baseline
-                            d.child(div().absolute().when(!vertical, |d| d.bottom(u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })).left(u((w - dw) / 2.0)).w(u(dw)).h(u(dh))).when(vertical, |d| d.right(u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })).top(u((w - dw) / 2.0)).w(u(dh)).h(u(dw))).rounded_full().bg(color))
+                            d.child(div().absolute().when(!vertical, |d| d.bottom(u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })).left(u((w - dw) / 2.0)).w(u(dw)).h(u(dh))).when(vertical, |d| host::outer(d, edge, u(-DOT_DROP - if labels { LABEL_H } else { 0.0 })).top(u((w - dw) / 2.0)).w(u(dh)).h(u(dw))).rounded_full().bg(color))
                         })
                         .on_mouse_down(MouseButton::Left, cx.listener(move |me, ev: &MouseDownEvent, _, cx| me.item_pressed(ix, ev.position, cx)))
                         .on_click(cx.listener(move |me, _, _, cx| me.click(ix, cx)))
@@ -2212,8 +2265,8 @@ impl Render for MiddleIsland {
                             me.right_click(ix, cx);
                         }))
                         .on_mouse_up(MouseButton::Middle, cx.listener(move |me, _, _, _| me.middle_click(ix)))
-                        .on_scroll(cx.listener(move |me, ev: &ScrollEvent, _, cx| me.item_scrolled(ix, ev, cx)))
-                        .into_any_element()
+                        .on_scroll(cx.listener(move |me, ev: &ScrollEvent, _, cx| me.item_scrolled(ix, ev, cx)));
+                    keys::item(icon, item_name(item), key_ix == Some(ix), u(w * 0.24), cx).into_any_element()
                 }
             };
             if held {
@@ -2230,19 +2283,23 @@ impl Render for MiddleIsland {
             div()
                 .absolute()
                 .when(!vertical, |d| d.left(u(pic.glass[0])).top(u(pic.glass[1])).w(u(pic.glass[2])).h(px(glass_h)))
-                .when(vertical, |d| d.top(u(pic.glass[0])).left(u(pic.glass[1])).h(u(pic.glass[2])).w(px(glass_h)))
+                .when(vertical, |d| host::inner(d.top(u(pic.glass[0])), edge, u(pic.glass[1])).h(u(pic.glass[2])).w(px(glass_h)))
                 // (the full-width bar is square, as its window's region is: see `hit_radius`)
                 .rounded(u(radius()))
                 .bg(pal.fallback_fill().hsla())
         });
-        div()
+        keys::root(div(), mon, cx)
             .size_full()
             .text_size(u(13.))
             .text_color(pal.text().hsla())
             .children(fill)
             .children(snow)
             // where an icon in the hand can go: outlined while it is held, lit under the pointer (nothing at rest: `drop_hint.rs`)
-            .children(super::drop_hint::overlay(super::drop_hint::middle(cx), pal, Some(if vertical { [u(pic.glass[1]), u(pic.glass[0]), px(glass_h), u(pic.glass[2])] } else { [u(pic.glass[0]), u(pic.glass[1]), u(pic.glass[2]), px(glass_h)] }), u(radius()), false))
+            .children(super::drop_hint::overlay(super::drop_hint::middle(cx), pal, Some(match edge {
+                DockEdge::Bottom => [u(pic.glass[0]), u(pic.glass[1]), u(pic.glass[2]), px(glass_h)],
+                DockEdge::Left => [u(physical_w - pic.glass[1]) - px(glass_h), u(pic.glass[0]), px(glass_h), u(pic.glass[2])],
+                DockEdge::Right => [u(pic.glass[1]), u(pic.glass[0]), px(glass_h), u(pic.glass[2])],
+            }), u(radius()), false))
             .child(
                 // The row covers the whole window, so the pointer over an icon that has grown out of the glass is still over the dock.
                 // (What of the window the system hands to this view at all is the region, see `hit`.)

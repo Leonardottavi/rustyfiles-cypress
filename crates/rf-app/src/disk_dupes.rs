@@ -363,8 +363,12 @@ pub(crate) fn may_tick(ticks: &[bool], i: usize) -> bool {
 }
 
 fn btn(id: &'static str, p: &Palette, label: impl Into<SharedString>, primary: bool, enabled: bool) -> Stateful<Div> {
+    let label: SharedString = label.into();
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .aria_disabled(!enabled)
         .h(px(30.))
         .px_3()
         .flex()
@@ -374,9 +378,11 @@ fn btn(id: &'static str, p: &Palette, label: impl Into<SharedString>, primary: b
         .whitespace_nowrap()
         .when(primary, |d| d.bg(p.accent).text_color(p.accent_text))
         .when(!primary, |d| d.bg(p.hover).border_1().border_color(p.border).text_color(p.text))
-        .when(enabled, |d| d.cursor_pointer().tab_index(0).active(|s| s.opacity(0.8)).when(!primary, |d| d.hover(|s| s.bg(p.pressed))))
-        .when(!enabled, |d| d.opacity(0.5))
-        .child(label.into())
+        .when(enabled, |d| d.cursor_pointer().tab_index(0).focus_visible(p.focus_ring()))
+        .when(enabled && primary, |d| d.hover(|s| p.dialog_primary_hover(s)).active(|s| s.bg(p.dialog_colored_button(p.accent, true))))
+        .when(enabled && !primary, |d| d.hover(|s| s.bg(p.pressed)).active(|s| s.bg(p.quiet_pressed())))
+        .when(!enabled, |d| d.opacity(theme::DISABLED))
+        .child(label)
 }
 
 impl Render for DupesView {
@@ -552,7 +558,7 @@ impl DupesView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(4.))
+                                    .rounded(theme::RADIUS_XS)
                                     .border_1()
                                     .when(on, |d| d.bg(p.accent).border_color(p.accent).child(Icon::new(L::Check).size(px(11.)).text_color(p.accent_text)))
                                     .when(!on, |d| d.border_color(p.text_tertiary)),

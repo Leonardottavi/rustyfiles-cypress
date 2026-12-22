@@ -716,7 +716,7 @@ impl LookWindow {
                 .items_center()
                 .h(theme::TITLEBAR_H)
                 .pl(px(12.))
-                .bg(hsla(0., 0., 0., 0.55))
+                .bg(theme::ON_MEDIA)
                 .text_color(white())
                 .child(
                     content

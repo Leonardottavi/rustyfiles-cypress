@@ -21,7 +21,8 @@
 //! dead. While the shell host runs with NO Explorer owning the shell window (`live::current()` is `Shell`), Win+E opens a rustyfiles
 //! window (This PC / Home), Win+D shows the desktop (our Show Desktop, `rf_win::desktop::showdesktop`) and Win+Shift+S starts our own
 //! screen snip (`crate::snip`). Win+. and Win+V ask the Windows input panel for its emoji and clipboard views (issue 1097).
-//! Beside Explorer these chords are left to it (`combos_wanted`). The list is in docs/design/shell-keys.md.
+//! Beside Explorer these chords are left to it (`combos_wanted`); Win+1..9 and Win+T (the keyboard goes to the dock, `dock/keys.rs`) are
+//! the dock's in both cases, because it stands in for the taskbar. The list is in docs/design/shell-keys.md.
 //!
 //! LOGGING. Lines say what was DECIDED ("start: toggled", "switcher: opened"), never a key code. `RUSTYFILES_KEYS_LOG_ONLY=1` makes
 //! the layer decide and log but swallow nothing, send nothing and open nothing: the first thing to try (the log says "would ...").
@@ -136,6 +137,8 @@ pub trait Actions {
     fn toggle_control_centre(&mut self) -> bool;
     /// Win+N: the dock's notification panel, as a click on the bell. False when it could not be opened.
     fn toggle_notifications(&mut self) -> bool;
+    /// Win+T: the keyboard goes to the dock, or on to its next item. False when there is no dock to focus now.
+    fn focus_dock(&mut self) -> bool;
     /// Ctrl+Shift+Esc: the HyperTask add-on, or Windows' Task Manager when it cannot be had.
     fn open_task_manager(&mut self);
     /// An effect of the chord, for the open switcher.
@@ -274,6 +277,15 @@ pub fn handle(p: Posted, log_only: bool, shared: &Shared, a: &mut dyn Actions) {
                 a.log("win+n: the dock's notifications");
             } else {
                 a.log("win+n: the dock's notifications could not be opened");
+            }
+        }
+        Posted::WinCombo(Combo::Dock) => {
+            if log_only {
+                a.log("win+t: would put the keyboard in the dock (log only)");
+            } else if a.focus_dock() {
+                a.log("win+t: the keyboard is in the dock");
+            } else {
+                a.log("win+t: no dock to put the keyboard in now");
             }
         }
         Posted::WinCombo(Combo::Snip) => {
@@ -465,6 +477,10 @@ impl Actions for GpuiActions<'_> {
 
     fn toggle_notifications(&mut self) -> bool {
         crate::dock::toggle_notifications(self.cx)
+    }
+
+    fn focus_dock(&mut self) -> bool {
+        crate::dock::focus_dock(self.cx)
     }
 
     fn open_task_manager(&mut self) {
@@ -849,6 +865,7 @@ mod tests {
         layouts: u32,
         apps: Vec<u8>,
         searches: u32,
+        dock_focused: u32,
     }
 
     impl Actions for Fake {
@@ -911,6 +928,10 @@ mod tests {
             true
         }
         fn toggle_notifications(&mut self) -> bool {
+            true
+        }
+        fn focus_dock(&mut self) -> bool {
+            self.dock_focused += 1;
             true
         }
         fn open_task_manager(&mut self) {
@@ -1261,6 +1282,16 @@ mod tests {
         handle(Posted::WinCombo(rf_win::winkey::Combo::ControlCentre), true, &shared(), &mut f);
         handle(Posted::WinCombo(rf_win::winkey::Combo::Notifications), true, &shared(), &mut f);
         assert_eq!(f.lines, vec!["win+a: would open the dock's control centre (log only)", "win+n: would open the dock's notifications (log only)"]);
+    }
+
+    #[test]
+    fn win_t_puts_the_keyboard_in_the_dock_and_says_so() {
+        let mut f = Fake::default();
+        handle(Posted::WinCombo(rf_win::winkey::Combo::Dock), true, &shared(), &mut f);
+        assert_eq!(f.dock_focused, 0, "log only: the keyboard stays where it is");
+        handle(Posted::WinCombo(rf_win::winkey::Combo::Dock), false, &shared(), &mut f);
+        assert_eq!(f.dock_focused, 1);
+        assert_eq!(f.lines, vec!["win+t: would put the keyboard in the dock (log only)", "win+t: the keyboard is in the dock"]);
     }
 
     #[test]

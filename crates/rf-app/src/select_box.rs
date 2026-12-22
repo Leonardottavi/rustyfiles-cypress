@@ -126,25 +126,27 @@ const MAX_W: f32 = 320.0;
 
 fn field(id: impl Into<SharedString>, p: &Palette, label: impl Into<SharedString>, height: f32, fill: bool, choices: impl Fn(&App) -> Vec<Choice> + 'static) -> AnyElement {
     let key: SharedString = id.into();
+    let label: SharedString = label.into();
     let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let seen = bounds.clone();
-    let base = h_flex().id(ElementId::Name(key.clone())).relative().h(px(height)).gap_2().items_center().text_sm().cursor_pointer()
+    let base = h_flex().id(ElementId::Name(key.clone())).role(Role::ComboBox).aria_value(label.clone()).relative().h(px(height)).gap_2().items_center().text_sm().cursor_pointer()
         // Tab reaches the field, Enter / Space opens it
-        .tab_index(0);
+        .tab_index(0)
+        .focus_visible(p.focus_ring());
     let base = if fill { base.w_full().min_w_0() } else { base.min_w(px(MIN_W)).max_w(px(MAX_W)) };
     // over glass: a capsule with a chevron-down, a wash of white or black and no border; otherwise the bordered field
     let (field, chevron) = if p.liquid {
         let dark = p.dark;
         (
-            base.px(px(14.)).rounded(px(height / 2.)).bg(liquid::dropdown_fill(dark, false)).hover(move |s| s.bg(liquid::dropdown_fill(dark, true))),
+            base.px(px(14.)).rounded(px(height / 2.)).bg(liquid::dropdown_fill(dark, false)).hover(move |s| s.bg(liquid::dropdown_fill(dark, true))).active(move |s| s.bg(liquid::pressed_fill(dark))),
             L::ChevronDown,
         )
     } else {
-        (base.px_3().rounded(theme::RADIUS_SM).bg(p.hover).border_1().border_color(p.border).hover(|s| s.border_color(p.text_tertiary)), L::ChevronsUpDown)
+        (base.px_3().rounded(theme::RADIUS_SM).bg(p.hover).border_1().border_color(p.border).hover(|s| s.border_color(p.text_tertiary)).active(|s| s.bg(p.pressed)), L::ChevronsUpDown)
     };
     let key_seen = key.clone();
     field
-        .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label.into()))
+        .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
         .child(Icon::new(chevron).size(px(14.)).text_color(p.text_secondary))
         .child(
             canvas(
@@ -257,7 +259,7 @@ fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: 
     }
     close_open(cx);
     let search = choices.len() > SEARCH_FROM;
-    let material = cx.global::<crate::settings::Settings>().menu_material;
+    let material = crate::theme::menu_material(cx);
     let auto_liquid = crate::glass::liquid(crate::look::window::hwnd_of(window));
     let (liquid, background) = material.resolve(auto_liquid, false, crate::settings::materials_available(), crate::settings::glass_available());
     let m = liquid::metrics(liquid);
@@ -613,7 +615,7 @@ impl Render for SelectView {
                     .child(label)
             } else {
                 row.px_3()
-                    .rounded(px(4.))
+                    .rounded(theme::RADIUS_XS)
                     .when(!disabled && pos == self.hl, |d| d.bg(p.hover))
                     .when(!disabled, |d| d.active(|s| s.bg(p.pressed)))
                     .child(label)
@@ -629,7 +631,7 @@ impl Render for SelectView {
         let fill = if self.opaque {
             Some(p.card_bg)
         } else {
-            self.glass.as_ref().map(|g| glass_watch::panel_fill(p.dark, g.fallback())).or_else(|| theme::popup_fill(&p))
+            self.glass.as_ref().map(|g| g.fill(&p)).or_else(|| theme::popup_fill(&p))
         };
         v_flex()
             .size_full()

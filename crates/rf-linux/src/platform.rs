@@ -1675,6 +1675,21 @@ pub mod fileops {
     }
     impl std::error::Error for InUse {}
 
+    // (what Windows' Recycle Bin does not take: the trash here reports its own errors, so nothing makes one)
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum NotBinned { TooLong, NoRoom, Online, ReadsAsAnother, Os(i32) }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct NotRecycled {
+        pub left: Vec<(PathBuf, NotBinned)>,
+    }
+    impl std::fmt::Display for NotRecycled {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{} item(s) were not deleted: {:?}", self.left.len(), self.left)
+        }
+    }
+    impl std::error::Error for NotRecycled {}
+
     #[derive(Default)]
     pub struct ByteProgress {
         done: AtomicU64,
@@ -5330,6 +5345,9 @@ pub mod shell {
     pub fn run_elevated(_program: &std::path::Path, _args: &[String], _dir: &std::path::Path) -> anyhow::Result<()> {
         anyhow::bail!("starting a program as administrator is not supported on Linux")
     }
+    pub fn run_elevated_line(program: &std::path::Path, _line: &str, dir: &std::path::Path) -> anyhow::Result<()> {
+        run_elevated(program, &[], dir)
+    }
 }
 
 pub mod single_instance {
@@ -5407,6 +5425,7 @@ pub mod sta {
     pub fn run_preview(f: impl FnOnce(isize) + Send + 'static) { std::thread::spawn(move || f(0)); }
     pub fn run_clipboard(f: impl FnOnce(isize) + Send + 'static) { std::thread::spawn(move || f(0)); }
     pub fn run_menu(f: impl FnOnce(isize) + Send + 'static) { std::thread::spawn(move || f(0)); }
+    pub fn run_classic(f: impl FnOnce(isize) + Send + 'static) { std::thread::spawn(move || f(0)); }
     pub fn call<R: Send + 'static>(limit: std::time::Duration, f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || { let _ = tx.send(f()); });
@@ -5721,7 +5740,7 @@ pub mod watch {
 
 pub mod wide {
     use std::ffi::OsStr;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     pub fn wide<S: AsRef<OsStr>>(s: S) -> Vec<u16> {
         s.as_ref().to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect()
@@ -5731,7 +5750,23 @@ pub mod wide {
         String::from_utf16_lossy(&buf[..end])
     }
     pub fn long_path(p: &Path) -> Vec<u16> { wide(p) }
-    pub fn shell_name<S: AsRef<OsStr>>(s: S) -> Vec<u16> { wide(s) }
+    pub fn shell_name<S: AsRef<OsStr>>(s: S) -> Result<Vec<u16>, ReadsAsAnother> { Ok(wide(s)) }
+
+    // (a name may end in a dot or a space here, and every call takes a path as it is written)
+    pub fn reads_as_another(_p: &Path) -> bool { false }
+    pub fn as_written(p: &Path) -> PathBuf { p.to_path_buf() }
+    pub fn verbatim(p: &Path) -> PathBuf { p.to_path_buf() }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct ReadsAsAnother {
+        pub path: PathBuf,
+    }
+    impl std::fmt::Display for ReadsAsAnother {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{:?} would have been taken for another item", self.path)
+        }
+    }
+    impl std::error::Error for ReadsAsAnother {}
 }
 
 pub mod window {
