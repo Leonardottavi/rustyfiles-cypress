@@ -225,7 +225,7 @@ every finding above has an owner. For increment 1: its test failed first, now
 passes, and the gates in the verification runbook ran.
 
 ## 14. Recommended Next Step
-Commit the work to a branch, then merge upstream main and retest (§15, last entry), if the owner agrees.
+Try the merged build in a window, then decide on the Dock's taskbar recovery defect and the Unblock path finding.
 
 ## 15. Changelog
 - 2026-12-21: Opened by growth. Evidence, gaps, 20 unreproduced findings, five owner or backlog questions, spec candidates (§16) and one proposed increment.
@@ -245,6 +245,7 @@ Commit the work to a branch, then merge upstream main and retest (§15, last ent
 - 2026-12-23: Real window: menu Delete sends the file to the Recycle Bin; a locked file gets the In use window; after Skip the Status Center row has Try again. UNEXPLAINED, do not close as fine: after pressing Try again the unselected third test file `ccc-throwaway.txt` was recycled 5.4 s after `bbb` (22:39:52.570 vs 22:39:47.204, `$I` records), a separate operation; no delete was issued for it by the session, the pointer had been moved by someone else, and no confirmation was seen for the retry (SPEC-0005 D3 says it always asks). Reproduce with nobody touching the machine. Also: the single-item skip message says 'the rest was deleted'. The Left Dock was not tried: the taskbar was already hidden, probably by the owner's installed copy.
 - 2026-12-23: Closes the previous entry's open point: the owner says the input around 22:39 was theirs, so the recycle of `ccc` is not a defect. Try again's confirmation question was therefore not observed either way. Still open: the single-item skip message says 'the rest was deleted'.
 - 2026-12-23: Left Dock seen on the owner's screen (test copy): 68 px reserved on the left, three islands, the middle one centred, watchdog armed (its picture cannot be captured, glass). DEFECT: killing the `--dock` process left Windows' taskbar on auto-hide and the 68 px strip reserved; the watchdog logged a restore but the saved value in `taskbar-autohide-before` was not applied. Restored by hand to the saved value. A clean switch-off was not tried. Upstream `gelenmedya/rustyfiles` main is 348 commits ahead (399da08f), 42 files overlap with the uncommitted work; not merged.
+- 2026-12-23: Upstream main (399da08f) merged into branch `explorer-replacement`; 7107 tests passed, 5 rf-win failures (four also on clean upstream, one intermittent), release and Linux check pass. Open: the replaced desktop now follows the classic-menu default (owner may not want it); two monitors can show two menus (LOW); Properties' Unblock uses plain paths for dot-ended names (read, not reproduced); `libraries/gpui.md` still names the old GPUI revision; nothing from the merged build seen in a window.
 
 ## 16. Spec candidates from growth
 
