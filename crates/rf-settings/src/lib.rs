@@ -1845,6 +1845,8 @@ pub struct Settings {
     pub wsl_drop_zone: bool,
     /// Copy speed limit in MB/s (0 = none).
     pub copy_speed_limit: u32,
+    /// Run copy and move jobs one at a time in FIFO order (issue 4717).
+    pub copy_queue_one: bool,
     /// Where a running operation's progress is shown (see [`TransferProgress`]).
     pub transfer_progress: TransferProgress,
     /// Finished operations leave the Status Center this many hours after they ended; 0: they stay until cleared (discussion 700).
@@ -2105,7 +2107,8 @@ pub struct Settings {
     /// Optional opacity override for the dock islands (`0..=100%`). `None` keeps the shipped defaults (100% opaque in solid mode, default HyperGlass tint in glass mode).
     #[serde(default)]
     pub dock_opacity: Option<u8>,
-    /// The glass's tone follows what is behind it (on): light glass with dark text over a bright page. Off: the theme alone decides,
+    /// The glass's tone follows what is behind it: light glass with dark text over a bright page (off since 1.3.4, the user's choice;
+    /// on before). Off: the theme alone decides,
     /// glass or not (issue 388: "the dark theme randomly resets to light" over a bright window).
     pub dock_adaptive_tone: bool,
     /// A soft shadow under the dock's and the tray's icons while the glass is light, so a white or light grey icon still shows (off;
@@ -2134,6 +2137,10 @@ pub struct Settings {
     /// The battery button shows the percentage under its symbol, and both take a colour when it runs low or charges (off). A user
     /// on Discord, 2026-12-05: "I forget to charge my laptop because the icon remains white and with no battery level".
     pub dock_battery_level: bool,
+    /// The battery button is a rounded block filled as far as the level, with the number and a small picture of the state (a bolt,
+    /// "!" when nearly empty, battery saver's leaf) in it, as Samsung's One UI 7 draws its battery (off): on the small symbol the state
+    /// could not be made out.
+    pub dock_battery_block: bool,
     /// The app's name under each icon of the middle island (off). Issue 137: "would really like to see app names under the icon".
     pub dock_labels: bool,
     /// One colour for the Dock's text, `#RRGGBB` (empty: the look's own, light on dark glass and dark on light glass). A user wanted
@@ -2698,6 +2705,7 @@ impl Default for Settings {
             paste_image_format: PasteImageFormat::Png,
             wsl_drop_zone: false,
             copy_speed_limit: 0,
+            copy_queue_one: false,
             status_clear_hours: 0,
             transfer_progress: TransferProgress::StatusBar,
             thumb_cache_mb: None,
@@ -2794,7 +2802,7 @@ impl Default for Settings {
             dock_reveal_delay: 0,
             dock_opaque: false,
             dock_opacity: None,
-            dock_adaptive_tone: true,
+            dock_adaptive_tone: false,
             dock_icon_shadow: false,
             dock_performance: false,
             dock_show_desktop: false,
@@ -2804,6 +2812,7 @@ impl Default for Settings {
             dock_clock_seconds: false,
             dock_clock_hide_date: false,
             dock_battery_level: false,
+            dock_battery_block: false,
             dock_labels: false,
             dock_text_color: String::new(),
             dock_pins_left: false,

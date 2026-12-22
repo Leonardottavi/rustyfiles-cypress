@@ -1263,6 +1263,14 @@ pub fn close(cx: &mut App) {
     }
 }
 
+/// DirectLook closed its last preview: a search still open goes back to the topmost band it left for the preview (issue 4399), so
+/// the Dock or another topmost window does not cover it while it holds the keyboard.
+pub fn preview_closed(cx: &mut App) {
+    if let Some(w) = host(cx).window {
+        let _ = w.update(cx, |this, _, _| rf_win::look::win::set_topmost(this.hwnd, true));
+    }
+}
+
 fn search_background(backdrop: BackdropPref, glassy: bool, opaque: bool) -> WindowBackgroundAppearance {
     use WindowBackgroundAppearance::*;
     if opaque {
@@ -1334,8 +1342,7 @@ pub fn toggle(cx: &mut App) {
         ..Default::default()
     };
     match cx.open_window_sync(opts, move |window, cx| {
-        let hwnd = crate::look::window::hwnd_of(window);
-        rf_win::window::set_dark_mode(hwnd, Palette::for_window(window).dark);
+        let hwnd = theme::style_popup(window, cx, Palette::for_window(window).dark, false);
         if opaque {
             rf_win::window::set_rounded_no_border(hwnd);
             if black {
@@ -1384,6 +1391,8 @@ pub struct QuickSearch {
     suppress_click: bool,
     /// The glass behind the window, when HyperGlass is the app's backdrop (`None`: Windows' acrylic).
     glass: Option<crate::glass_watch::PopupGlass>,
+    /// The search window: a preview asked from it is let above it (issue 4399).
+    hwnd: isize,
     _glass_watch: Option<Task<()>>,
     _search: Option<Task<()>>,
     _subs: Vec<Subscription>,
@@ -1460,6 +1469,7 @@ impl QuickSearch {
             dragging: false,
             suppress_click: false,
             glass,
+            hwnd: crate::look::window::hwnd_of(window),
             _glass_watch: glass_watch,
             _search: None,
             _subs: subs,
@@ -1553,6 +1563,11 @@ impl QuickSearch {
                 cx.defer(move |cx| crate::workspace::route_ipc(msg, cx));
             }
             (Target::Path { path, .. }, How::Preview) => {
+                // The search window is topmost (a GPUI pop-up) and the preview opens without focus at the top of the ordinary
+                // windows, so it sat under the search (issue 4399). The search leaves the topmost band until the preview closes
+                // (`preview_closed`); it keeps the keyboard, so the arrows and Shift+Enter still pick the next file, and it still
+                // closes when another window takes the foreground
+                rf_win::look::win::set_topmost(self.hwnd, false);
                 rf_win::look::win::allow_any_foreground();
                 crate::look::ipc::send(crate::look::ipc::Msg::Show(path.clone(), crate::look::ShowOpts::default()), true);
             }
@@ -2182,6 +2197,7 @@ mod tests {
         assert!(whole > start && start > word && word > inside && inside > initials, "{whole} {start} {word} {inside} {initials}");
         assert_eq!(score("Notepad", "xyz"), None);
         assert!(score("Şarkı listesi", "sarki").is_some());
+        assert!(score("أحمد", &fold("احمد")).is_some());
         // spaces in the query still find a name written as one word
         let spaced = score_with("OneNote", "one note", true).unwrap();
         assert!(spaced < initials);

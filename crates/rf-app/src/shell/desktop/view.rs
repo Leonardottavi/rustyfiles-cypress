@@ -50,7 +50,7 @@ pub(super) const STATUS_H: f32 = 26.0;
 pub(super) enum Msg {
     Loaded(Box<Loaded>),
     Changed(Vec<ItemChange>),
-    Wallpaper(Box<Wallpaper>),
+    Wallpaper { wp: Box<Wallpaper>, force: bool },
     VirtualNames(Vec<(VirtualKind, String)>),
 }
 
@@ -271,6 +271,8 @@ pub struct DesktopView {
     pub(super) near: Option<Near>,
     /// Where the last right click on the empty desktop was (canvas pixels): what "New" and "Paste" from that menu mean by "here".
     pub(super) menu_at: super::menupoint::MenuPoint,
+    /// How many times Windows' classic menu was asked for: one of an earlier click runs nothing.
+    pub(super) classic_asked: u64,
     /// The last picture of each system icon, drawn while the one for its new state (the Recycle Bin filled or emptied) is on its way.
     last_virtual: HashMap<VirtualKind, Arc<RenderImage>>,
     pub(super) wheel: f32,
@@ -391,7 +393,7 @@ impl DesktopView {
             let infos = loaded.backend.infos.clone();
             let _ = worker_tx.unbounded_send(Msg::Loaded(Box::new(loaded)));
             let wp = source::read_wallpaper(&infos);
-            let _ = worker_tx.unbounded_send(Msg::Wallpaper(Box::new(wp)));
+            let _ = worker_tx.unbounded_send(Msg::Wallpaper { wp: Box::new(wp), force: false });
             // (also for a scratch folder: its system icons, when the user chose to show them, carry the shell's own names too)
             let names = rf_win::sta::call(Duration::from_secs(5), || {
                 VirtualKind::ALL.iter().filter_map(|k| rf_win::shellfolder::display_name(&k.parsing_name()).map(|n| (*k, n))).collect::<Vec<_>>()
@@ -461,6 +463,7 @@ impl DesktopView {
             reselect: None,
             near: None,
             menu_at: super::menupoint::MenuPoint::default(),
+            classic_asked: 0,
             last_virtual: HashMap::new(),
             wheel: 0.0,
             wheel_ms: 0,
@@ -565,9 +568,10 @@ impl DesktopView {
         self.on_msg(Msg::Changed(changes), cx);
     }
 
-    /// The wallpaper setting changed (or was read for the first time).
-    pub fn wallpaper_changed(&mut self, wp: Wallpaper, cx: &mut Context<Self>) {
-        self.on_msg(Msg::Wallpaper(Box::new(wp)), cx);
+    /// The wallpaper setting changed (or was read for the first time). `rewritten` is true when a picture file was rewritten in place
+    /// at the same path (issue 4842).
+    pub fn wallpaper_changed(&mut self, wp: Wallpaper, rewritten: bool, cx: &mut Context<Self>) {
+        self.on_msg(Msg::Wallpaper { wp: Box::new(wp), force: rewritten }, cx);
     }
 
     /// The monitors changed (a resolution, a scale, a work area, a monitor added or removed): this view follows the monitor with the
@@ -653,10 +657,10 @@ impl DesktopView {
                 }
                 self.recompute(cx);
             }
-            Msg::Wallpaper(wp) => {
+            Msg::Wallpaper { wp, force } => {
                 let target = self.backend.as_ref().and_then(|b| b.infos.get(b.canvas).map(|m| (m.rect, m.device_key.clone(), b.canvas)));
                 let unchanged = self.wall_src.as_ref().zip(target).is_some_and(|(old, (rect, dev, canvas))| {
-                    wall::same_for_monitor(old, &wp, rect, &dev, canvas, self.cover.is_some())
+                    wall::keep_rendered(old, &wp, rect, &dev, canvas, self.cover.is_some(), force)
                 }) && (self.wall.is_some() || self.wall_asked.is_some());
                 self.wall_src = Some(*wp);
                 if !unchanged {

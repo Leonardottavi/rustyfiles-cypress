@@ -524,7 +524,7 @@ mod tests {
             // (as every reader of the bin asks for them: by the plain path)
             assert_eq!(std::fs::read(&done.path).unwrap(), b"selected", "{name:?}");
             assert_eq!(crate::recycle::parse_info_record(&std::fs::read(&record).unwrap()).unwrap().original, original);
-            assert_eq!(crate::recycle::restore_moved(&[(p.clone(), done.path)], &|| false).done, 1, "{name:?}");
+            assert_eq!(crate::recycle::restore_moved(&[(p.clone(), done.path)], &|| false).done.len(), 1, "{name:?}");
             assert_eq!(std::fs::read(verbatim(&p)).unwrap(), b"selected");
             assert!(name == "plain.txt" || std::fs::read(&sibling).unwrap() == b"sibling");
             assert_eq!(std::fs::read_dir(&bin).unwrap().count(), 0, "{name:?}");
