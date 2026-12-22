@@ -901,7 +901,7 @@ pub struct MenuPrefs {
     /// ellipsis or case, as `ctx_menu::plain_title` gives it.
     pub hidden_commands: Vec<String>,
     /// A right click opens Windows' classic menu, with our rows and the user's commands in it, instead of ours: Windows 10's menu, on
-    /// Windows 11 too. On unless the user chose ours.
+    /// Windows 11 too. Off unless the user chose it.
     pub always_classic: bool,
     /// Shift+right-click opens Windows' classic menu, as it did until issue 833 (off: rustyfiles' menu with every command, which the
     /// settings and tips had promised).
@@ -946,7 +946,7 @@ impl Default for MenuPrefs {
             prefer_classic_commands: false,
             program_commands: ProgramCommands::Both,
             hidden_commands: Vec::new(),
-            always_classic: cfg!(windows),
+            always_classic: false,
             shift_classic: false,
             home_recent_own_menu: false,
             prepare_on_hover: false,

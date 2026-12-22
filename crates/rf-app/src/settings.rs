@@ -848,19 +848,18 @@ show_hidden = true").unwrap();
         assert!(!prefs.open_in_background_tab, "Open in new tab in background is off by default: \"Open in new tab\" stays a side button");
     }
 
-    /// Windows' classic menu is what a right click opens until the user chose: a file that names the choice keeps it, one that never did
-    /// gets the new default and keeps everything else it says.
-    #[cfg(windows)]
+    /// Our own menu is what a right click opens until the user chose Windows' classic one: a file that names the choice keeps it, one
+    /// that never did gets ours and keeps everything else it says.
     #[test]
-    fn the_classic_menu_is_the_default_and_a_saved_choice_stays() {
-        assert!(Settings::default().menu.always_classic);
+    fn our_own_menu_is_the_default_and_a_saved_choice_stays() {
+        assert!(!Settings::default().menu.always_classic);
         let old = Settings::parse_migrated("single_click = \"always\"\n[menu]\ntags = false\nshift_classic = true\n").unwrap();
-        assert!(old.menu.always_classic && old.menu.shift_classic && !old.menu.tags, "the menu's other values stay");
+        assert!(!old.menu.always_classic && old.menu.shift_classic && !old.menu.tags, "the menu's other values stay");
         assert_eq!(old.single_click, crate::settings::ClickPref::Always);
-        let chosen = Settings::parse_migrated("[menu]\nalways_classic = false\n").unwrap();
-        assert!(!chosen.menu.always_classic);
+        let chosen = Settings::parse_migrated("[menu]\nalways_classic = true\n").unwrap();
+        assert!(chosen.menu.always_classic);
         let saved = toml::to_string(&chosen).unwrap();
-        assert!(!Settings::parse_migrated(&saved).unwrap().menu.always_classic, "and after a save");
+        assert!(Settings::parse_migrated(&saved).unwrap().menu.always_classic, "and after a save");
     }
 
     #[test]

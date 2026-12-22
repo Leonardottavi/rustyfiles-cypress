@@ -1,6 +1,6 @@
 //! The file-list context menu (Files style): quick action buttons, our own commands, and the
 //! shell's items loaded in the background into "Open with", "New" and "Show more options".
-//! On Windows a right click opens Windows' classic menu with these rows in it unless the user chose ours (`classic`).
+//! Where the user chose Windows' classic menu, a right click opens that one with these rows in it (`classic`).
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -182,9 +182,9 @@ impl FolderView {
             }
             return;
         }
-        // Windows' classic menu with our rows in it, unless "Always the classic Windows menu" is off; then ours, with every command
-        // when Shift is held (issue 833: the settings promised that, and Shift opened Windows' classic menu instead), or the classic
-        // one by Settings › Menu › "Shift+right-click opens Windows' classic menu".
+        // Ours, with every command when Shift is held (issue 833: the settings promised that, and Shift opened Windows' classic menu
+        // instead). Windows' classic one with our rows in it by Settings › Menu › "Always the classic Windows menu", or with Shift by
+        // "Shift+right-click opens Windows' classic menu".
         // (ours in any case while other programs' extensions are left out after a crash: Windows' menu would be empty)
         let menu_set = &cx.global::<crate::settings::Settings>().menu;
         if (menu_set.always_classic || (shift_down() && menu_set.shift_classic)) && !rf_win::menu_guard::is_off() {
