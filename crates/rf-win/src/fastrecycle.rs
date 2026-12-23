@@ -501,6 +501,8 @@ mod tests {
     fn names_keep_the_extension() {
         assert_eq!(bin_names(Path::new(r"C:\x\a.tar.gz"), "ABC123"), ("$RABC123.gz".into(), "$IABC123.gz".into()));
         assert_eq!(bin_names(Path::new(r"C:\x\folder"), "ABC123"), ("$RABC123".into(), "$IABC123".into()));
+        assert_eq!(bin_names(Path::new(r"C:\x\a.txt."), "ABC123"), ("$RABC123".into(), "$IABC123".into()));
+        assert_eq!(bin_names(Path::new(r"C:\x\a.txt "), "ABC123"), ("$RABC123.txt".into(), "$IABC123.txt".into()));
         let s = six_of(u64::MAX);
         assert_eq!(s.len(), 6);
         assert!(s.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));

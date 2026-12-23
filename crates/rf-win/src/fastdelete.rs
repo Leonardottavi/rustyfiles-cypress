@@ -271,4 +271,23 @@ mod tests {
         assert_eq!(std::fs::read(keep.join("önemli.txt")).unwrap(), b"dokunma");
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    /// Windows drops a dot or a space at the end of a name in a plain path: `a.txt` was deleted for good in place of `a.txt.`.
+    #[test]
+    fn a_name_ending_in_a_dot_or_a_space_is_deleted_and_its_neighbour_stays() {
+        let base = std::env::temp_dir().join(format!("rf-fastdel-dot-{}", std::process::id()));
+        let real = |p: &str| PathBuf::from(format!(r"\\?\{}\{p}", base.display()));
+        let _ = std::fs::remove_dir_all(real(""));
+        for (selected, inside, neighbour) in [("a.txt.", "", "a.txt"), ("b.txt ", "", "b.txt"), ("data.", r"\in.txt", r"data\in.txt"), (r"up.\in.txt", "", r"up\in.txt"), ("tree", r"\sub.\in.txt", "other.txt")] {
+            let file = real(&format!("{selected}{inside}"));
+            for p in [&file, &real(neighbour)] {
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, b"x").unwrap();
+            }
+            assert!(delete_permanent(&[base.join(selected)], tracker(), 2).unwrap());
+            assert!(real(neighbour).exists(), "{neighbour:?} was deleted in place of {selected:?}");
+            assert!(!real(selected).exists(), "{selected:?} is still there");
+        }
+        std::fs::remove_dir_all(real("")).unwrap();
+    }
 }

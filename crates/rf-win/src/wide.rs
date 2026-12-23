@@ -140,6 +140,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_name_windows_would_cut_is_known_and_reached_as_written() {
+        for (p, want) in [(r"C:\x\a.txt.", r"\\?\C:\x\a.txt."), ("C:/x/up /a", r"\\?\C:\x\up \a"), (r"\\nas\share\a ", r"\\?\UNC\nas\share\a "), (r"C:\x\..\y.\a", r"\\?\C:\y.\a"), (r"\\?\C:\a.", r"\\?\C:\a.")] {
+            assert!(reads_as_another(Path::new(p)), "{p}");
+            assert_eq!(as_written(Path::new(p)), Path::new(want));
+        }
+        for p in [r"C:\", r"C:\x\.a", r"C:\x\a. b", r"C:\x\..\y\.\z", r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\photo.", "ftp://h/a."] {
+            assert!(!reads_as_another(Path::new(p)), "{p}");
+        }
+    }
+
+    #[test]
     fn an_ftp_address_reaches_the_shell_with_slashes_and_a_path_as_it_is() {
         let text = |w: Result<Vec<u16>, ReadsAsAnother>| from_wide(&w.unwrap());
         assert_eq!(text(shell_name(r"ftp://192.168.1.5:2221\DCIM\a.jpg")), "ftp://192.168.1.5:2221/DCIM/a.jpg");

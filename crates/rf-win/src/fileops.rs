@@ -704,7 +704,11 @@ pub fn device_named(p: &Path) -> bool {
 /// Removes an item for good by its `\\?\` name, which Windows takes as written.
 fn remove_as_written(p: &Path) -> std::io::Result<()> {
     let p = crate::wide::verbatim(p);
-    if std::fs::symlink_metadata(&p)?.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) }
+    if std::fs::symlink_metadata(&p)?.is_dir() {
+        return std::fs::remove_dir_all(&p);
+    }
+    // (a link to a folder is no file: `remove_dir` takes the link alone)
+    std::fs::remove_file(&p).or_else(|e| std::fs::remove_dir(&p).map_err(|_| e))
 }
 
 /// Whether the engine refuses to rename `path` to `to` for the length of either: it said "cancelled" for such an item, after a window
@@ -1466,6 +1470,46 @@ mod tests {
         assert!(!verbatim.exists());
         assert!(d.join("nulx.txt").exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The engine reads `a.txt.` as `a.txt` and deleted that one, without a question. (What reaches the user's bin is taken out of it.)
+    #[test]
+    fn the_engine_never_gets_a_name_that_ends_in_a_dot_or_a_space() {
+        use std::os::windows::fs::OpenOptionsExt;
+        if guard::not_run_without_shell("fileops::tests::the_engine_never_gets_a_name_that_ends_in_a_dot_or_a_space") {
+            return;
+        }
+        let d = scratch("dot-name");
+        let real = |p: &Path| PathBuf::from(format!(r"\\?\{}", p.display()));
+        for (name, neighbour) in [("a.txt.", "a.txt"), ("b.txt ", "b.txt"), (r"up.\in.txt", r"up\in.txt")] {
+            let (item, neighbour) = (d.join(name), d.join(neighbour));
+            for permanent in [false, true] {
+                for (p, text) in [(&item, "selected"), (&neighbour, "neighbour")] {
+                    std::fs::create_dir_all(real(p).parent().unwrap()).unwrap();
+                    std::fs::write(real(p), text).unwrap();
+                }
+                let delete = || {
+                    let t = quiet_tracker();
+                    let r = delete_tracked(std::slice::from_ref(&item), permanent, t.clone());
+                    let pairs = t.results.lock().unwrap().clone();
+                    let back = crate::recycle::restore_moved(&pairs, &|| false).done.len();
+                    assert!(pairs.iter().all(|(from, _)| *from == item), "in the bin in place of {name:?}: {pairs:?}");
+                    assert_eq!(std::fs::read_to_string(&neighbour).unwrap_or_default(), "neighbour", "deleted in place of {name:?}, permanently: {permanent}");
+                    (r, pairs.len(), back)
+                };
+                // another program holds it: it stays, and the delete says so
+                let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(real(&item)).unwrap();
+                assert!(delete().0.is_err());
+                drop(held);
+                assert!(real(&item).exists());
+                let (r, binned, back) = delete();
+                assert_eq!(binned, back, "it does not come back from the bin");
+                // (in the bin and back, or left where it is by a drive whose bin is not sure)
+                assert_eq!(real(&item).exists(), !permanent);
+                assert!(r.is_ok() || !permanent && binned == 0);
+            }
+        }
+        std::fs::remove_dir_all(real(&d)).unwrap();
     }
 
     #[test]
